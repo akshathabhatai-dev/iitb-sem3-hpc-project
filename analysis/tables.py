@@ -31,6 +31,8 @@ COLUMNS = {  # source column -> (header, format)
 
 def summarize(suite: str, baseline: str | None = None) -> pd.DataFrame:
     df = pd.read_csv(RESULTS / "raw" / f"{suite}.csv")
+    # identity = config file (names like s0_synthetic_gpu repeat across models)
+    df["config"] = df["config_file"].str.replace("configs/", "", regex=False).str.replace(".toml", "", regex=False)
     g = df.groupby("config", sort=False)
     out = g[[c for c in COLUMNS if c in df]].median()
     out.insert(0, "runs", g.size())

@@ -1,0 +1,14 @@
+# Step 1 (supplement): fair stall ladder with a REAL replayed batch, plus the naive baselines
+# re-measured with a pre-warmed page cache (the first step1_baseline naive run read partly cold files).
+repeats = 3
+warm_cache = true
+cooldown_temp_c = 80
+cooldown_max_s = 60
+configs = [
+  "configs/resnet50/r0_naive.toml",
+  "configs/resnet50/s0_replay_gpu.toml",
+  "configs/resnet50/s1_replay_cpu.toml",
+  "configs/bert/b0_naive.toml",
+  "configs/bert/s0_replay_gpu.toml",
+  "configs/bert/s1_replay_cpu.toml",
+]

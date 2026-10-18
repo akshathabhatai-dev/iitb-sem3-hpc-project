@@ -159,7 +159,76 @@ def fig_thermal() -> None:
     save(fig, "machine_thermal")
 
 
-GROUPS = {"machine": [fig_roofline, fig_pcie, fig_decode, fig_thermal]}
+# ------------------------------------------------------------------ step-time breakdown
+
+PHASES = [("data_wait_ms_mean", "Waiting for data"), ("h2d_ms_mean", "Host→device copy"),
+          ("fwd_ms_mean", "Forward"), ("bwd_ms_mean", "Backward"), ("opt_ms_mean", "Optimizer"),
+          ("other_ms", "Other (sync, launch gaps)")]
+
+
+def fig_step_breakdown(df: pd.DataFrame, configs: dict[str, str], name: str, title: str) -> None:
+    """Stacked mean step time per config (median over repeats), segments in fixed slot order."""
+    df = df[df["config"].isin(configs)]
+    med = df.groupby("config").median(numeric_only=True).loc[[c for c in configs if c in set(df["config"])]]
+    med["other_ms"] = (med["step_ms_mean"] - med[[k for k, _ in PHASES[:-1]]].sum(axis=1)).clip(lower=0)
+    fig, ax = plt.subplots(figsize=(7.2, 0.55 * len(med) + 1.4))
+    y = np.arange(len(med))
+    left = np.zeros(len(med))
+    for color, (key, label) in zip(SLOTS, PHASES):
+        vals = med[key].to_numpy()
+        ax.barh(y, vals, left=left, height=0.5, color=color, label=label,
+                edgecolor=SURFACE, linewidth=1.5)  # 2 px surface gap between segments
+        left += vals
+    for yi, total, thr in zip(y, med["step_ms_mean"], med["samples_per_s"]):
+        ax.annotate(f"{total:.0f} ms  ·  {thr:.0f}/s", (total, yi), xytext=(4, 0), textcoords="offset points",
+                    va="center", color=INK2, fontsize=8)
+    ax.set_yticks(y, [configs[c] for c in med.index])
+    ax.invert_yaxis()
+    ax.grid(axis="y", visible=False)
+    ax.set_xlim(0, med["step_ms_mean"].max() * 1.3)
+    ax.set_xlabel("Mean time per training step (ms), median of repeats")
+    ax.set_title(title, loc="left")
+    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.18 - 0.02 * len(med)), ncol=3)
+    save(fig, name)
+
+
+STEP1_RESNET = {
+    "s0_replay_gpu": "S0  real batch resident on GPU",
+    "s0_synthetic_gpu": "S0′ random batch resident on GPU",
+    "s1_replay_cpu": "S1  + H2D copy (pageable)",
+    "s1_synthetic_cpu_pinned": "S1′ + H2D copy (pinned, random)",
+    "r0_naive": "S2  naive loader, warm cache",
+    "d0_naive_1thread": "S2  naive, 1 intra-op thread (diag)",
+}
+STEP1_BERT = {
+    "s0_replay_gpu": "S0  real batch resident on GPU",
+    "s0_synthetic_gpu": "S0′ random batch resident on GPU",
+    "s1_replay_cpu": "S1  + H2D copy (pageable)",
+    "b0_naive": "S2  naive: tokenise per sample, pad 128",
+}
+
+
+def step1_frame() -> pd.DataFrame:
+    """Both Step 1 suites; naive baselines only from the pre-warmed supplement (warm_cache)."""
+    base = pd.read_csv(RESULTS / "raw" / "step1_baseline.csv")
+    path = RESULTS / "raw" / "step1_replay.csv"
+    if not path.exists():
+        return base
+    rep = pd.read_csv(path)
+    naive = rep["config"].isin(["r0_naive", "b0_naive"])
+    return pd.concat([base[~base["config"].isin(["r0_naive", "b0_naive"])], rep], ignore_index=True) \
+        if naive.any() else pd.concat([base, rep], ignore_index=True)
+
+
+def fig_step1() -> None:
+    df = step1_frame()
+    fig_step_breakdown(df[df["run.model"] == "resnet50"], STEP1_RESNET, "step1_resnet_breakdown",
+                       "ResNet-50 baseline: where each training step goes")
+    fig_step_breakdown(df[df["run.model"] == "bert"], STEP1_BERT, "step1_bert_breakdown",
+                       "BERT-base baseline: where each training step goes")
+
+
+GROUPS = {"machine": [fig_roofline, fig_pcie, fig_decode, fig_thermal], "step1": [fig_step1]}
 
 
 def main() -> None:

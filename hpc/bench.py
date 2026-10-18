@@ -35,11 +35,12 @@ def cooldown(max_temp: float, max_s: float) -> float:
 
 
 def done_pairs(suite: str) -> set[tuple[str, int]]:
+    """(config file, repeat) pairs already measured. Keyed by file: names repeat across models."""
     path = RESULTS / "raw" / f"{suite}.csv"
     if not path.exists():
         return set()
-    df = pd.read_csv(path, usecols=["config", "repeat"])
-    return set(zip(df["config"], df["repeat"].astype(int)))
+    df = pd.read_csv(path, usecols=["config_file", "repeat"])
+    return set(zip(df["config_file"], df["repeat"].astype(int)))
 
 
 def main() -> None:
@@ -54,9 +55,9 @@ def main() -> None:
         suite = tomllib.load(f)
     repeats = args.repeats or suite.get("repeats", 3)
     configs = suite["configs"]
-    names = {c: load(c)["meta"]["name"] for c in configs}
+    files = {c: load(c)["meta"]["file"] for c in configs}
     done = done_pairs(args.suite)
-    plan = [(r, c) for r in range(repeats) for c in configs if (names[c], r) not in done]
+    plan = [(r, c) for r in range(repeats) for c in configs if (files[c], r) not in done]
     print(f"suite {args.suite}: {len(configs)} configs x {repeats} repeats, "
           f"{len(plan)} runs to go ({len(done)} already done)")
     if args.dry_run:
@@ -64,6 +65,9 @@ def main() -> None:
             print(f"  r{r}  {c}")
         return
 
+    if suite.get("warm_cache"):
+        from tools.warm_cache import warm
+        warm()
     failures = []
     for i, (r, c) in enumerate(plan, 1):
         waited = cooldown(suite.get("cooldown_temp_c", 60), suite.get("cooldown_max_s", 60))

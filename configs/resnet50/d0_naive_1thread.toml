@@ -1,0 +1,8 @@
+# Diagnostic (not a ladder rung): the naive baseline with PyTorch intra-op threads pinned to 1.
+# Tests whether the ~10 busy cores seen in r0_naive are OpenMP worker threads spin-waiting
+# around the in-process CPU transforms, and whether that CPU power is what makes Dynamic
+# Boost drop the GPU limit from 50 W to 35 W.
+inherits = "base.toml"
+
+[run]
+intra_op_threads = 1

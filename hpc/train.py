@@ -47,6 +47,8 @@ class Trainer:
         self.cfg = cfg
         run, compute = cfg["run"], cfg["compute"]
         seed_all(run.get("seed", 0))
+        if run.get("intra_op_threads"):
+            torch.set_num_threads(run["intra_op_threads"])  # default: one per physical core (16)
         self.prec = compute.get("precision", "fp32_ieee")
         self.prec_flags = precision.apply(self.prec)
         torch.backends.cudnn.benchmark = bool(compute.get("cudnn_benchmark"))
