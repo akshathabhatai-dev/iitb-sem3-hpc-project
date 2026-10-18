@@ -1,0 +1,13 @@
+# Step 1: naive baselines + stall-attribution ladder (S0, S1; S2 = r0 warm). S3 (cold) runs separately.
+repeats = 3
+cooldown_temp_c = 80   # safety gate only: Step 0 found no thermal throttling (power-capped at 50 W)
+cooldown_max_s = 60
+configs = [
+  "configs/resnet50/r0_naive.toml",
+  "configs/resnet50/s0_synthetic_gpu.toml",
+  "configs/resnet50/s1_synthetic_cpu_pageable.toml",
+  "configs/resnet50/s1_synthetic_cpu_pinned.toml",
+  "configs/bert/b0_naive.toml",
+  "configs/bert/s0_synthetic_gpu.toml",
+  "configs/bert/s1_synthetic_cpu_pageable.toml",
+]

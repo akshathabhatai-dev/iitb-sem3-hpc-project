@@ -1,0 +1,84 @@
+"""Suite runner: interleaved repeats, cooldown gate, resumable.
+
+    uv run python -m hpc.bench --suite step1_baseline
+    uv run python -m hpc.bench --suite step1_baseline --dry-run
+
+A suite file (configs/suites/<name>.toml) lists configs and a repeat count.
+Configs are interleaved round-robin (A B C A B C ...) so slow thermal drift is
+spread evenly across configs. Each run is a fresh process (no allocator or
+compile-cache state carried between configs). (config, repeat) pairs already in
+results/raw/<suite>.csv are skipped, so an interrupted overnight run resumes.
+"""
+
+from __future__ import annotations
+
+import argparse
+import subprocess
+import sys
+import time
+import tomllib
+
+import pandas as pd
+
+from hpc import RESULTS, ROOT
+from hpc.config import load
+from hpc.telemetry import nvml_handle, read_gpu
+
+
+def cooldown(max_temp: float, max_s: float) -> float:
+    """Wait until the GPU is at or below max_temp (bounded by max_s). Returns seconds waited."""
+    h = nvml_handle()
+    t0 = time.perf_counter()
+    while time.perf_counter() - t0 < max_s and read_gpu(h)["temp"] > max_temp:
+        time.sleep(2)
+    return time.perf_counter() - t0
+
+
+def done_pairs(suite: str) -> set[tuple[str, int]]:
+    path = RESULTS / "raw" / f"{suite}.csv"
+    if not path.exists():
+        return set()
+    df = pd.read_csv(path, usecols=["config", "repeat"])
+    return set(zip(df["config"], df["repeat"].astype(int)))
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--suite", required=True, help="configs/suites/<suite>.toml")
+    ap.add_argument("--repeats", type=int, default=None, help="override the suite's repeat count")
+    ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--force", action="store_true", help="pass --force to runs (dev only)")
+    args = ap.parse_args()
+
+    with open(ROOT / "configs" / "suites" / f"{args.suite}.toml", "rb") as f:
+        suite = tomllib.load(f)
+    repeats = args.repeats or suite.get("repeats", 3)
+    configs = suite["configs"]
+    names = {c: load(c)["meta"]["name"] for c in configs}
+    done = done_pairs(args.suite)
+    plan = [(r, c) for r in range(repeats) for c in configs if (names[c], r) not in done]
+    print(f"suite {args.suite}: {len(configs)} configs x {repeats} repeats, "
+          f"{len(plan)} runs to go ({len(done)} already done)")
+    if args.dry_run:
+        for r, c in plan:
+            print(f"  r{r}  {c}")
+        return
+
+    failures = []
+    for i, (r, c) in enumerate(plan, 1):
+        waited = cooldown(suite.get("cooldown_temp_c", 60), suite.get("cooldown_max_s", 60))
+        print(f"[{i}/{len(plan)}] r{r} {c}  (cooled {waited:.0f}s)", flush=True)
+        cmd = [sys.executable, "-m", "hpc.train", "--config", c, "--mode", "bench",
+               "--suite", args.suite, "--repeat", str(r), *suite.get("extra_args", [])]
+        if args.force:
+            cmd.append("--force")
+        if subprocess.run(cmd, cwd=ROOT).returncode != 0:
+            failures.append((r, c))
+            print(f"  FAILED r{r} {c}", flush=True)
+    if failures:
+        print(f"{len(failures)} failed runs:", *failures, sep="\n  ")
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

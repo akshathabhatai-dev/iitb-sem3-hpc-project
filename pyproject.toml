@@ -1,0 +1,35 @@
+[project]
+name = "hpc-train-opt"
+version = "0.1.0"
+description = "Project 1 (+ Project 5 data pipeline): DL-training performance optimisation on an 8 GB laptop GPU"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "torch==2.14.1",
+    "torchvision",
+    "triton-windows<3.9; sys_platform == 'win32'",
+    "timm",
+    "transformers",
+    "datasets",
+    "webdataset",
+    "pillow",
+    "numpy",
+    "pandas",
+    "matplotlib",
+    "nvidia-ml-py",
+    "psutil",
+    "py-spy",
+    "HolisticTraceAnalysis",
+]
+
+[tool.uv]
+package = false
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cu130" }]
+torchvision = [{ index = "pytorch-cu130" }]
+
+[[tool.uv.index]]
+name = "pytorch-cu130"
+url = "https://download.pytorch.org/whl/cu130"
+explicit = true

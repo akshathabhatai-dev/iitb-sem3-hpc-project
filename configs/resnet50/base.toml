@@ -1,0 +1,35 @@
+# ResNet-50 (timm resnet50.a1_in1k, ImageNet-pretrained) fine-tuned on Food-101.
+# This base IS the deliberately naive baseline; every rung overrides a few keys.
+
+[run]
+model = "resnet50"
+batch_size = 64          # max-batch search: FP32 fits 80 (7.36/8.19 GB, ~10% headroom); 64 keeps ~20% for autotune/compile workspaces at equal throughput (119 vs 116 img/s)
+seed = 0
+lr = 0.02
+label_smoothing = 0.1
+pretrained = true
+cache_state = "warm"     # informational; tools/cold_cache_run.ps1 sets "cold"
+
+[data]
+source = "files"         # per-file JPEGs decoded with PIL
+num_workers = 0          # loading runs in the training process
+persistent_workers = false
+prefetch_factor = 2
+pin_memory = false       # pageable memory -> synchronous H2D
+transfer = "float_cpu"   # float32 normalised on CPU crosses PCIe
+prefetcher = "none"
+
+[compute]
+precision = "fp32_ieee"  # TF32 explicitly off for matmul AND cuDNN conv
+channels_last = false    # NCHW
+compile = "none"         # eager
+cudnn_benchmark = false
+sync_every_step = true   # loss.item() every step
+fused_optimizer = false
+
+[bench]
+warmup_min_s = 45        # Step 0 thermal run: power-capped from t~10 s, temp flat by ~45 s
+warmup_max_s = 300
+plateau_span_s = 30
+window_s = 60
+min_steps = 100

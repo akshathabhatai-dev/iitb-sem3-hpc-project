@@ -1,0 +1,9 @@
+{
+  "recorded": "2026-10-18T18:02:36",
+  "power_mode": "best_performance",
+  "idle_power_limit_range_w": [
+    35.0,
+    50.0
+  ],
+  "min_ac_power_limit_w": 33.0
+}

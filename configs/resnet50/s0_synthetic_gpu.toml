@@ -1,0 +1,5 @@
+# Stall ladder S0: one batch resident on the GPU -> compute ceiling of the naive compute config.
+inherits = "base.toml"
+
+[data]
+source = "synthetic_gpu"

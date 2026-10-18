@@ -1,0 +1,58 @@
+{
+  "roofline": {
+    "measured": "2026-10-18T18:02:48",
+    "preflight_failures": "",
+    "peak_tflops": {
+      "fp32_ieee": 8.947861511129934,
+      "tf32": 22.25009332090368,
+      "bf16": 43.506700798256624,
+      "fp16": 41.92619855370327
+    },
+    "peak_dram_gbps": 227.43975754783796,
+    "ridge_flop_per_byte": {
+      "fp32_ieee": 39.341677143882414,
+      "tf32": 97.82851318870125,
+      "bf16": 191.288898947695,
+      "fp16": 184.33979619805405
+    }
+  },
+  "pcie": {
+    "measured": "2026-10-18T18:05:25",
+    "theoretical_gbps": 15.75,
+    "preflight_failures": "",
+    "h2d_pinned": {
+      "alpha_us": 17.87168775545971,
+      "bandwidth_gbps": 12.307040273761459,
+      "peak_measured_gbps": 12.482880600307244
+    },
+    "h2d_pageable": {
+      "alpha_us": 16.703867085181095,
+      "bandwidth_gbps": 10.451258600841957,
+      "peak_measured_gbps": 11.657855335090463
+    },
+    "d2h_pinned": {
+      "alpha_us": 16.175620663690957,
+      "bandwidth_gbps": 13.396775727169121,
+      "peak_measured_gbps": 13.159570575120899
+    },
+    "d2h_pageable": {
+      "alpha_us": 26.369565934082573,
+      "bandwidth_gbps": 10.070253338220667,
+      "peak_measured_gbps": 11.541551956840353
+    }
+  },
+  "thermal_fp32_ieee": {
+    "run_id": "thermal-s0_synthetic_gpu-fp32_ieee-20261018-180618",
+    "precision": "fp32_ieee",
+    "cooled_s": 5.959999998594867e-05,
+    "preflight_failures": "",
+    "time_to_plateau_s": 60.95014450000008,
+    "first30s_samples_per_s": 116.22880673599492,
+    "last2min_samples_per_s": 118.74336800815806,
+    "first30s_sm_clock": 1755.0,
+    "last2min_sm_clock": 1758.0,
+    "last2min_temp": 65.3,
+    "last2min_power_w": 49.07599493511309,
+    "sustained_vs_burst": 1.021634578748406
+  }
+}

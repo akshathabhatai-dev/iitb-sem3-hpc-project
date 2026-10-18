@@ -1,0 +1,6 @@
+# Stall ladder S1 for BERT: pad-128 batch in pageable host memory, copied every step.
+inherits = "base.toml"
+
+[data]
+source = "synthetic_cpu"
+pin_memory = false

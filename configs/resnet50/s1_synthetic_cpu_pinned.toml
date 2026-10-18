@@ -1,0 +1,6 @@
+# Stall ladder S1 variant: same as above from pinned host memory.
+inherits = "base.toml"
+
+[data]
+source = "synthetic_cpu"
+pin_memory = true

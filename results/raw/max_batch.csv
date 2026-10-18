@@ -1,0 +1,17 @@
+batch_size,ok,step_ms,ms_per_sample,peak_alloc_mib,peak_reserved_mib,suspect_sysmem_fallback,model,precision,channels_last,max_ok_batch,vram_total_mib,git_sha
+8,True,72.37467999984801,9.046834999981002,922.73095703125,1020.0,False,resnet50,fp32_ieee,False,80,8187.5625,no-commit
+16,True,135.60268000001088,8.47516750000068,1574.73095703125,1782.0,False,resnet50,fp32_ieee,False,80,8187.5625,no-commit
+32,True,282.04377999991266,8.81386812499727,2890.29345703125,3222.0,False,resnet50,fp32_ieee,False,80,8187.5625,no-commit
+64,True,537.2924400000556,8.39519437500087,5523.41845703125,6424.0,False,resnet50,fp32_ieee,False,80,8187.5625,no-commit
+128,False,,,,,,resnet50,fp32_ieee,False,80,8187.5625,no-commit
+96,False,,,,,,resnet50,fp32_ieee,False,80,8187.5625,no-commit
+80,True,690.3764799999408,8.62970599999926,6854.9814453125,7360.0,False,resnet50,fp32_ieee,False,80,8187.5625,no-commit
+88,False,,,,,,resnet50,fp32_ieee,False,80,8187.5625,no-commit
+8,True,138.64647999998851,17.330809999998564,2143.66455078125,2376.0,False,bert,fp32_ieee,False,64,8187.5625,no-commit
+16,True,245.54188000001886,15.346367500001179,2624.994140625,2998.0,False,bert,fp32_ieee,False,64,8187.5625,no-commit
+32,True,440.7309600001099,13.772842500003435,4004.900390625,4172.0,False,bert,fp32_ieee,False,64,8187.5625,no-commit
+64,True,762.6345799999399,11.91616531249906,6615.302734375,6890.0,False,bert,fp32_ieee,False,64,8187.5625,no-commit
+128,False,,,,,,bert,fp32_ieee,False,64,8187.5625,no-commit
+96,False,,,,,,bert,fp32_ieee,False,64,8187.5625,no-commit
+80,False,,,,,,bert,fp32_ieee,False,64,8187.5625,no-commit
+72,False,,,,,,bert,fp32_ieee,False,64,8187.5625,no-commit
