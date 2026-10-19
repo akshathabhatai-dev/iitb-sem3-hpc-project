@@ -96,6 +96,7 @@ def converge_smoke(spec: str, timeout: int) -> dict:
 
 
 def cleanup() -> None:
+    shutil.rmtree(RESULTS / "raw" / "runs_smoke", ignore_errors=True)
     csv = RESULTS / "raw" / "smoke.csv"
     if csv.exists():
         for run_id in pd.read_csv(csv)["run_id"]:

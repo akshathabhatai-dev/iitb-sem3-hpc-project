@@ -289,7 +289,8 @@ def run_bench(cfg: dict, suite: str, repeat: int, force: bool) -> dict:
         "peak_mem_reserved_mib": torch.cuda.max_memory_reserved() / 2**20,
         **tel.summary("window_start", "window_end"),
     }
-    run_dir = RESULTS / "raw" / "runs" / run_id
+    # smoke-test runs are not data: keep their traces out of results/raw/runs (and out of git)
+    run_dir = RESULTS / "raw" / ("runs_smoke" if suite == "smoke" else "runs") / run_id
     run_dir.mkdir(parents=True, exist_ok=True)
     append_rows(run_dir / "steps.csv", rows)
     tel.to_csv(run_dir / "telemetry.csv")
@@ -373,7 +374,8 @@ def run_converge(cfg: dict, epochs: int, eval_subset: int, force: bool, tag: str
                         [{**base, "epoch": epochs, "train_s_cum": train_s,
                           "wall_s_cum": time.perf_counter() - wall0, "val_acc": full, "val_set": "full"}])
             print(f"full test accuracy: {full:.4f}")
-        tel.to_csv(RESULTS / "raw" / "runs" / run_id / "telemetry.csv")
+        runs = "runs_smoke" if (max_steps or eval_limit) else "runs"
+        tel.to_csv(RESULTS / "raw" / runs / run_id / "telemetry.csv")
 
 
 def evaluate_items(tr: Trainer, cfg: dict, items, max_batches: int | None = None) -> float:
