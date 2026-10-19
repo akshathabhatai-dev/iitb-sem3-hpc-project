@@ -1,7 +1,8 @@
 """Profiling target shared by nsys, ncu and torch.profiler.
 
+Normally launched by tools/profile.py, which picks the output folder:
     nsys/ncu: python -m tools.profile_run --config <cfg> --steps 20
-    torch:    python -m tools.profile_run --config <cfg> --torch-profiler --tag baseline
+    torch:    python -m tools.profile_run --config <cfg> --torch-profiler --out <dir>
 
 Warms up (compile, cuDNN autotune, worker spawn, clocks) for --warmup-s, then
 runs --steps steady-state steps inside cudaProfilerStart/Stop (nsys
@@ -9,14 +10,14 @@ runs --steps steady-state steps inside cudaProfilerStart/Stop (nsys
 --nvtx-include "profiled/"). Each step carries NVTX ranges load/h2d/fwd/bwd/opt.
 
 With --torch-profiler: torch.profiler instead, writing a Chrome/Perfetto trace
-(raw/, git-ignored), kernel/op tables, and HTA temporal + idle-time breakdowns
-to results/profiles/<tag>/<config>/.
+(<out>/raw/, git-ignored), kernel/op tables, and HTA temporal + idle-time breakdowns to <out>/.
 """
 
 from __future__ import annotations
 
 import argparse
 import time
+from pathlib import Path
 
 import torch
 
@@ -61,7 +62,7 @@ def main() -> None:
     ap.add_argument("--steps", type=int, default=20)
     ap.add_argument("--warmup-s", type=float, default=60)
     ap.add_argument("--torch-profiler", action="store_true")
-    ap.add_argument("--tag", default="baseline")
+    ap.add_argument("--out", default=str(RESULTS / "profiles" / "adhoc"), help="torch-profiler output folder")
     args = ap.parse_args()
 
     cfg = load(args.config)
@@ -74,7 +75,7 @@ def main() -> None:
     torch.cuda.synchronize()
 
     if args.torch_profiler:
-        run_torch_profiler(tr, it, to_device, RESULTS / "profiles" / args.tag / cfg["meta"]["name"], args.steps)
+        run_torch_profiler(tr, it, to_device, Path(args.out), args.steps)
         return
     torch.cuda.profiler.start()
     with nvtx("profiled"):

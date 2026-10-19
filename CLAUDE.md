@@ -18,3 +18,6 @@
 - One experiment on the machine at a time — the input pipeline is CPU-bound, so anything else running contaminates results.
 - Every optimisation is a new config file inheriting its parent; don't change a rung's behaviour in place after it has been measured.
 - Commit result CSVs; never commit large traces (`*.nsys-rep`, `*.ncu-rep`, torch traces).
+- Profile through `uv run python -m tools.profile --model <m> --variant <name> --tool <t>` (it launches the base
+  interpreter directly so profilers see the real process; output folders are time-stamped, never overwritten).
+- The evaluation procedure is `docs/RUNBOOK.md`; keep it in sync when commands or configs change.

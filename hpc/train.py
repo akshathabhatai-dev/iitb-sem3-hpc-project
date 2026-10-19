@@ -334,7 +334,7 @@ def run_converge(cfg: dict, epochs: int, eval_subset: int, force: bool, tag: str
             subset_items = subset_items[:eval_limit]
 
     run_id = f"{cfg['meta']['name']}-{tag}-{datetime.now():%Y%m%d-%H%M%S}"
-    base = {"run_id": run_id, "config": cfg["meta"]["name"], "config_hash": config_hash(cfg),
+    base = {"run_id": run_id, "model": model, "config": cfg["meta"]["name"], "config_hash": config_hash(cfg),
             "seed": run.get("seed", 0), **{k: fp.get(k) for k in FINGERPRINT_KEYS}, **pre}
     # smoke-limited runs never mix into the real convergence results
     out_csv = RESULTS / "raw" / ("converge_smoke.csv" if (max_steps or eval_limit) else "converge.csv")

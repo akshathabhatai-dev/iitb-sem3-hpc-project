@@ -2,6 +2,8 @@
 # Rows: naive / tuned (workers + pinned + stream prefetch) / full input pipeline.
 # Columns: naive FP32 / BF16 + NHWC / compiled. Shows the bottleneck migrating (Amdahl):
 # a faster GPU only pays off once the input pipeline can keep up.
+# The two s0_replay_gpu entries (a real batch resident on the GPU) measure the GPU's DEMAND at
+# each faster compute level -- the horizontal lines of the supply-vs-demand figure.
 repeats = 3
 warm_cache = true
 cooldown_temp_c = 80
@@ -16,4 +18,6 @@ configs = [
   "configs/resnet50/loader.toml + configs/resnet50/overlays/compute_fp32_naive.toml",
   "configs/resnet50/loader.toml + configs/resnet50/overlays/compute_bf16_nhwc.toml",
   "configs/resnet50/loader.toml + configs/resnet50/overlays/compute_compiled.toml",
+  "configs/resnet50/s0_replay_gpu.toml + configs/resnet50/overlays/compute_bf16_nhwc.toml",
+  "configs/resnet50/s0_replay_gpu.toml + configs/resnet50/overlays/compute_compiled.toml",
 ]

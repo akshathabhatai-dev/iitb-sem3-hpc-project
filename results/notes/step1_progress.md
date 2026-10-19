@@ -35,7 +35,9 @@ Kernels are `ampere_sgemm_*` (FP32 SIMT, no tensor cores) — baseline is genuin
 4. **Data-dependent power under a cap**: random synthetic BERT batches run 3.9 % slower than a replayed real batch (clock 1469 vs 1579 MHz). Real SST-2 batches are mostly [PAD]. Synthetic data is not a neutral ceiling on a power-capped GPU → stall ladder uses replayed real batches.
 5. BERT is not input-bound (loader 1.1 %); its waste is padding (to quantify).
 
-## Remaining in Step 1 (resume here)
+## Remaining in Step 1
+
+**Superseded (2026-10-19): follow [docs/RUNBOOK.md](../../docs/RUNBOOK.md) §1.** The list below is kept for history; the per-tool `.ps1` wrappers it names were replaced by `tools/profile.py`.
 
 1. `.\tools\profile_nsys.ps1 -Config configs/resnet50/r0_naive.toml` (and bert/b0_naive) — check nsys follows the uv venv launcher's child process.
 2. `.\tools\profile_ncu.ps1` on the top-3 kernels from the nsys table (needs GPU counters enabled for all users).

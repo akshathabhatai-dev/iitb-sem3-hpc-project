@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import sys
+from pathlib import Path
 
 import matplotlib
 
@@ -188,7 +189,8 @@ def fig_step_breakdown(df: pd.DataFrame, configs: dict[str, str], name: str, tit
     ax.set_xlim(0, med["step_ms_mean"].max() * 1.3)
     ax.set_xlabel("Mean time per training step (ms), median of repeats")
     ax.set_title(title, loc="left")
-    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.18 - 0.02 * len(med)), ncol=3)
+    axis_h_in = ax.get_position().height * fig.get_figheight()
+    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.55 / axis_h_in), ncol=3)  # fixed 0.55 in below
     save(fig, name)
 
 
@@ -228,7 +230,244 @@ def fig_step1() -> None:
                        "BERT-base baseline: where each training step goes")
 
 
-GROUPS = {"machine": [fig_roofline, fig_pcie, fig_decode, fig_thermal], "step1": [fig_step1]}
+# ------------------------------------------------------------------ data pipeline
+
+def fig_padding() -> None:
+    """BERT: how much of the computed sequence is padding, per policy (+ SST-2 length histogram)."""
+    pol = pd.read_csv(RESULTS / "raw" / "padding.csv").drop_duplicates("policy", keep="last")
+    hist = pd.read_csv(RESULTS / "raw" / "padding_lengths.csv").drop_duplicates("tokens", keep="last")
+    labels = {"pad_to_128": "Pad every sentence to 128 (baseline)", "dynamic_x8": "Dynamic: batch max, ×8",
+              "buckets_16_32_64_128": "Length buckets 16/32/64/128"}
+    fig, (a1, a2) = plt.subplots(2, 1, figsize=(6.4, 5.2), gridspec_kw={"height_ratios": [1, 1.2]})
+    a1.bar(hist["tokens"], hist["sentences"], width=1.0, color=SLOTS[0])
+    a1.axvline(128, color=AXIS, linewidth=1)
+    a1.annotate("baseline pads everything to 128", (128, a1.get_ylim()[1] * 0.8), xytext=(-4, 0),
+                textcoords="offset points", ha="right", color=MUTED, fontsize=8)
+    a1.set_xlabel("Tokens per SST-2 sentence")
+    a1.set_ylabel("Sentences")
+    a1.set_title("SST-2 sentences are short: padding to 128 computes mostly [PAD]", loc="left")
+    y = np.arange(len(pol))
+    a2.barh(y, 100 * pol["compute_vs_pad128"], height=0.5, color=SLOTS[0])
+    for yi, (_, r) in zip(y, pol.iterrows()):
+        a2.annotate(f"{100 * r['compute_vs_pad128']:.0f}% of baseline token-compute · "
+                    f"{100 * r['padded_frac']:.0f}% padding · {int(r['distinct_shapes'])} shape(s)",
+                    (100 * r["compute_vs_pad128"], yi), xytext=(4, 0), textcoords="offset points",
+                    va="center", color=INK2, fontsize=8)
+    a2.set_yticks(y, [labels.get(p, p) for p in pol["policy"]])
+    a2.invert_yaxis()
+    a2.grid(axis="y", visible=False)
+    a2.set_xlim(0, 230)
+    a2.set_xlabel("Token positions computed, % of pad-to-128")
+    fig.tight_layout()
+    save(fig, "data_padding")
+
+
+def fig_supply_demand() -> None:
+    """Loader supply (img/s vs workers) against the GPU's demand at each compute level."""
+    sup = pd.read_csv(RESULTS / "raw" / "loader_supply.csv")
+    fig, ax = plt.subplots(figsize=(6.4, 4.0))
+    for color, (cfg, g) in zip(SLOTS, sup.groupby("config", sort=False)):
+        g = g.groupby("num_workers", as_index=False)["images_per_s"].median()
+        ax.plot(g["num_workers"], g["images_per_s"], "o-", color=color, label=f"supply: {cfg}",
+                markeredgecolor=SURFACE, markeredgewidth=1.5)
+    demand = {}
+    s1 = RESULTS / "raw" / "step1_replay.csv"
+    if s1.exists():
+        d = pd.read_csv(s1)
+        demand["FP32 (naive compute)"] = d[d["config_file"] == "configs/resnet50/s0_replay_gpu.toml"]["samples_per_s"].median()
+    fm = RESULTS / "raw" / "final_matrix.csv"
+    if fm.exists():
+        d = pd.read_csv(fm)
+        for key, label in (("compute_bf16_nhwc", "BF16 + NHWC"), ("compute_compiled", "BF16 + NHWC + compile")):
+            rows = d[d["config"] == f"s0_replay_gpu+{key}"]
+            if len(rows):
+                demand[label] = rows["samples_per_s"].median()
+    for value in [v for v in demand.values() if v == v]:
+        ax.axhline(value, color=AXIS, linewidth=1)
+    for label, value in demand.items():
+        if value == value:
+            ax.annotate(f"GPU demand: {label} {value:.0f}/s", (ax.get_xlim()[1], value), xytext=(-4, 3),
+                        textcoords="offset points", ha="right", color=MUTED, fontsize=8)
+    ax.set_xlabel("DataLoader worker processes")
+    ax.set_ylabel("Images / s delivered (no GPU work)")
+    ax.set_ylim(bottom=0)
+    ax.set_title("Input-pipeline supply vs GPU demand (input-bound where supply < demand)", loc="left")
+    ax.legend(loc="lower right")
+    save(fig, "data_supply_vs_demand")
+
+
+# ------------------------------------------------------------------ final campaign
+
+def _suite_order(suite: str) -> list[str]:
+    import tomllib
+    return tomllib.loads((RESULTS.parent / "configs" / "suites" / f"{suite}.toml").read_text())["configs"]
+
+
+def fig_waterfall(model: str) -> None:
+    """Cumulative ladder: median throughput per rung, speedup vs baseline annotated."""
+    df = pd.read_csv(RESULTS / "raw" / "final.csv")
+    order = [c for c in _suite_order("final") if f"/{model}/" in c]
+    med = df.groupby("config_file")["samples_per_s"].median().reindex(order).dropna()
+    base = med.iloc[0]
+    fig, ax = plt.subplots(figsize=(7.2, 3.8))
+    x = np.arange(len(med))
+    ax.bar(x, med.to_numpy(), width=0.55, color=SLOTS[0])
+    for xi, v in zip(x, med):
+        ax.annotate(f"{v:.0f}/s\n×{v / base:.2f}", (xi, v), xytext=(0, 3), textcoords="offset points",
+                    ha="center", va="bottom", color=INK2, fontsize=8)
+    ax.set_xticks(x, [Path(c).stem for c in med.index], rotation=20, ha="right")
+    ax.grid(axis="x", visible=False)
+    ax.set_ylim(0, med.max() * 1.25)
+    ax.set_ylabel("Samples / s (median of repeats)")
+    ax.set_title(f"{model}: each optimisation applied cumulatively", loc="left")
+    save(fig, f"final_waterfall_{model}")
+
+
+def fig_matrix() -> None:
+    """Data level x compute level heatmap (single-hue sequential)."""
+    df = pd.read_csv(RESULTS / "raw" / "final_matrix.csv")
+    rows = {"r0_naive": "naive loader", "r2_pinned_prefetch": "tuned loader", "loader": "full loader"}
+    cols = {"compute_fp32_naive": "FP32", "compute_bf16_nhwc": "BF16 + NHWC", "compute_compiled": "+ compile"}
+    grid = np.full((3, 3), np.nan)
+    for i, r in enumerate(rows):
+        for j, c in enumerate(cols):
+            sel = df[df["config"] == f"{r}+{c}"]["samples_per_s"]
+            if len(sel):
+                grid[i, j] = sel.median()
+    fig, ax = plt.subplots(figsize=(5.6, 3.6))
+    from matplotlib.colors import LinearSegmentedColormap
+    cmap = LinearSegmentedColormap.from_list("seq_blue", ["#cde2fb", "#3987e5", "#0d366b"])
+    im = ax.imshow(grid, cmap=cmap)
+    for i in range(3):
+        for j in range(3):
+            if grid[i, j] == grid[i, j]:
+                light = im.norm(grid[i, j]) < 0.5
+                ax.text(j, i, f"{grid[i, j]:.0f}/s", ha="center", va="center",
+                        color=INK if light else "#ffffff", fontsize=10)
+    ax.set_xticks(range(3), list(cols.values()))
+    ax.set_yticks(range(3), list(rows.values()))
+    ax.grid(False)
+    for s in ax.spines.values():
+        s.set_visible(False)
+    ax.set_title("ResNet-50 images/s: faster compute only pays once the loader keeps up", loc="left")
+    save(fig, "final_matrix")
+
+
+def fig_stall_before_after(model: str) -> None:
+    df = pd.read_csv(RESULTS / "raw" / "final.csv")
+    df = df[df["run.model"] == model]
+    fig_step_breakdown(df, {"baseline": "baseline (naive)", "final": "final (all optimisations)"},
+                       f"final_breakdown_{model}", f"{model}: where each step goes, before vs after")
+
+
+def fig_variance() -> None:
+    """Run-to-run spread: each repeat's throughput relative to its config's median."""
+    df = pd.read_csv(RESULTS / "raw" / "final.csv")
+    order = _suite_order("final")
+    df["rel"] = df["samples_per_s"] / df.groupby("config_file")["samples_per_s"].transform("median")
+    present = [c for c in order if c in set(df["config_file"])]
+    fig, ax = plt.subplots(figsize=(7.2, 3.4))
+    for i, c in enumerate(present):
+        v = 100 * (df[df["config_file"] == c]["rel"] - 1)
+        ax.scatter(np.full(len(v), i), v, s=30, color=SLOTS[0], edgecolors=SURFACE, linewidths=1.5, zorder=3)
+    ax.axhline(0, color=AXIS, linewidth=1)
+    ax.set_xticks(range(len(present)), [c.replace("configs/", "").replace(".toml", "") for c in present],
+                  rotation=30, ha="right")
+    ax.set_ylabel("% from config median")
+    ax.set_title("Repeat-to-repeat variation (5 interleaved repeats per config)", loc="left")
+    save(fig, "final_variance")
+
+
+def fig_kernel_roofline(model: str) -> None:
+    """Measured roofline with the ncu-profiled kernels of baseline and final."""
+    from analysis.ncu import kernels
+    frames = []
+    for variant in ("baseline", "final"):
+        base = RESULTS / "profiles" / variant / model / "ncu"
+        runs = sorted(p for p in base.glob("*") if (p / "ncu_raw.csv").exists()) if base.exists() else []
+        if runs:
+            k = kernels(runs[-1])
+            frames.append(pd.DataFrame({"label": f"{variant} kernels", "ai": k["arithmetic_intensity"],
+                                        "tflops": k["achieved_tflops"]}).dropna())
+    if not frames:
+        raise FileNotFoundError(2, "no ncu runs", str(RESULTS / "profiles"))
+    fig_roofline(pd.concat(frames), name=f"final_roofline_{model}")
+
+
+def fig_time_to_accuracy(model: str) -> None:
+    df = pd.read_csv(RESULTS / "raw" / "converge.csv")
+    df = df[df["model"] == model]
+    fig, ax = plt.subplots(figsize=(6.4, 3.8))
+    for color, (run_id, g) in zip(SLOTS, df.groupby("run_id", sort=False)):
+        curve = g[g["val_set"] != "full"] if (g["val_set"] != "full").any() else g  # per-epoch subset curve
+        curve = curve.sort_values("epoch")
+        ax.plot(curve["train_s_cum"] / 60, 100 * curve["val_acc"], "o-", color=color,
+                label=f"{g['config'].iloc[0]} (seed {g['seed'].iloc[0]})", markeredgecolor=SURFACE)
+    ax.set_xlabel("Training time (minutes, excluding evaluation)")
+    ax.set_ylabel("Validation accuracy (%)")
+    ax.set_title(f"{model}: accuracy vs wall-clock (time-to-accuracy)", loc="left")
+    ax.legend(loc="lower right")
+    save(fig, f"final_time_to_accuracy_{model}")
+
+
+def fig_max_batch() -> None:
+    df = pd.read_csv(RESULTS / "raw" / "max_batch.csv")
+    best = df.groupby(["model", "precision", "channels_last"], as_index=False)["max_ok_batch"].max()
+    labels = [f"{r.model} {r.precision}{' NHWC' if r.channels_last else ''}" for r in best.itertuples()]
+    fig, ax = plt.subplots(figsize=(6.4, 0.45 * len(best) + 1.2))
+    y = np.arange(len(best))
+    ax.barh(y, best["max_ok_batch"], height=0.5, color=SLOTS[0])
+    for yi, v in zip(y, best["max_ok_batch"]):
+        ax.annotate(f"{v}", (v, yi), xytext=(4, 0), textcoords="offset points", va="center", color=INK2)
+    ax.set_yticks(y, labels)
+    ax.invert_yaxis()
+    ax.grid(axis="y", visible=False)
+    ax.set_xlabel("Largest batch that trains in 8 GB (multiple of 8)")
+    ax.set_title("Memory efficiency: max batch per precision", loc="left")
+    save(fig, "final_max_batch")
+
+
+def fig_cpu_threads() -> None:
+    df = pd.read_csv(RESULTS / "raw" / "cpu_threads.csv")
+    best = df.groupby("threads", as_index=False)["images_per_s"].max()
+    best["speedup"] = best["images_per_s"] / best.loc[best["threads"] == 1, "images_per_s"].iloc[0]
+    f = ceilings().get("cpu_threads", {}).get("amdahl_parallel_fraction")
+    fig, ax = plt.subplots(figsize=(6.4, 3.8))
+    p = np.linspace(1, best["threads"].max(), 100)
+    ax.plot(p, p, color=AXIS, linewidth=1)
+    ax.annotate("ideal (linear)", (p[-1], p[-1]), xytext=(-4, -12), textcoords="offset points", ha="right",
+                color=MUTED, fontsize=8)
+    if f:
+        ax.plot(p, 1 / ((1 - f) + f / p), color=SLOTS[0], alpha=0.35, linewidth=1.5)
+    ax.plot(best["threads"], best["speedup"], "o", color=SLOTS[0], markeredgecolor=SURFACE, markeredgewidth=1.5,
+            label=f"measured; Amdahl fit f = {f:.2f}" if f else "measured")
+    ax.axvline(12, color=AXIS, linewidth=1)
+    ax.annotate("6 P-cores = 12 threads", (12, ax.get_ylim()[1] * 0.9), xytext=(4, 0), textcoords="offset points",
+                color=MUTED, fontsize=8)
+    ax.set_xlabel("PyTorch intra-op threads")
+    ax.set_ylabel("Speedup vs 1 thread")
+    ax.set_title("ResNet-50 training on the CPU: strong scaling on a hybrid P/E-core CPU", loc="left")
+    ax.legend(loc="upper left")
+    save(fig, "cpu_thread_scaling")
+
+
+def _named(fn, *args):
+    def call():
+        return fn(*args)
+    call.__name__ = f"{fn.__name__}({', '.join(args)})" if args else fn.__name__
+    return call
+
+
+GROUPS = {
+    "machine": [fig_roofline, fig_pcie, fig_decode, fig_thermal],
+    "step1": [fig_step1],
+    "data": [fig_padding, fig_supply_demand],
+    "final": [_named(fig_waterfall, "resnet50"), _named(fig_waterfall, "bert"), fig_matrix,
+              _named(fig_stall_before_after, "resnet50"), _named(fig_stall_before_after, "bert"), fig_variance,
+              _named(fig_kernel_roofline, "resnet50"), _named(fig_kernel_roofline, "bert"),
+              _named(fig_time_to_accuracy, "resnet50"), _named(fig_time_to_accuracy, "bert"),
+              fig_max_batch, fig_cpu_threads],
+}
 
 
 def main() -> None:
@@ -239,6 +478,8 @@ def main() -> None:
                 fn()
             except FileNotFoundError as e:
                 print(f"skip {fn.__name__}: missing {e.filename}")
+            except (KeyError, ValueError, IndexError) as e:
+                print(f"skip {fn.__name__}: data incomplete ({type(e).__name__}: {e})")
 
 
 if __name__ == "__main__":
