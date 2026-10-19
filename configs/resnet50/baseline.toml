@@ -1,0 +1,3 @@
+# BASELINE variant: the deliberately naive configuration. Frozen -- never edit.
+# Identical to base.toml / r0_naive.toml; profile it any time with tools.profile --variant baseline.
+inherits = "base.toml"

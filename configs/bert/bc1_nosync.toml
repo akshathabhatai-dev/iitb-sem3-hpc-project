@@ -1,0 +1,5 @@
+# BC1 runtime hygiene: no per-step loss.item() host<->device sync.
+inherits = "loader.toml"
+
+[compute]
+sync_every_step = false

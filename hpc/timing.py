@@ -28,8 +28,8 @@ class StepTimer:
         self.steps: list[dict] = []
         self._pending: list[tuple[dict, list]] = []
 
-    def begin_step(self, data_wait_s: float) -> None:
-        self._row = {"data_wait_ms": data_wait_s * 1e3, "host_t": time.perf_counter()}
+    def begin_step(self, data_wait_s: float, extra: dict | None = None) -> None:
+        self._row = {"data_wait_ms": data_wait_s * 1e3, "host_t": time.perf_counter(), **(extra or {})}
         self._events: list[tuple[str, torch.cuda.Event, torch.cuda.Event]] = []
         self._step_start = torch.cuda.Event(enable_timing=True)
         self._step_start.record()

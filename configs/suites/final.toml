@@ -1,0 +1,19 @@
+# Final campaign: the headline ladder, 5 interleaved repeats (~2.2 h). Rows feed the speedup waterfall.
+repeats = 5
+warm_cache = true
+cooldown_temp_c = 80   # safety gate only (no thermal throttling found in Step 0)
+cooldown_max_s = 60
+configs = [
+  "configs/resnet50/baseline.toml",
+  "configs/resnet50/r1_workers.toml",
+  "configs/resnet50/r3_uint8_gpu.toml",
+  "configs/resnet50/r4_shards.toml",
+  "configs/resnet50/c3_bf16.toml",
+  "configs/resnet50/c4_channels_last.toml",
+  "configs/resnet50/final.toml",
+  "configs/bert/baseline.toml",
+  "configs/bert/b1_pretokenized.toml",
+  "configs/bert/bc3_bf16.toml",
+  "configs/bert/bc6_fused.toml",
+  "configs/bert/final.toml",
+]

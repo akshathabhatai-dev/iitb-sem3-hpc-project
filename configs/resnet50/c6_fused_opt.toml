@@ -1,0 +1,5 @@
+# C6 fused optimizer: one fused SGD kernel instead of foreach launches.
+inherits = "c5_compile.toml"
+
+[compute]
+fused_optimizer = true

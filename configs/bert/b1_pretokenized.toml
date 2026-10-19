@@ -1,0 +1,8 @@
+# B1 caching + multiprocessing: tokenise the split once (batched fast tokenizer,
+# cached Arrow) and load with workers. Still padded to 128 (fixed shapes for the compute ladder).
+inherits = "b0_naive.toml"
+
+[data]
+source = "pretokenized"
+num_workers = 2
+persistent_workers = true

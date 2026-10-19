@@ -1,0 +1,6 @@
+# C1 runtime hygiene: cuDNN autotuning + no per-step loss.item() host<->device sync.
+inherits = "loader.toml"
+
+[compute]
+cudnn_benchmark = true
+sync_every_step = false

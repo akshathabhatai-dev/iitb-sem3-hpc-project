@@ -1,0 +1,21 @@
+# Step 3: compute rungs (Project 1), one at a time on the tuned loader (loader.toml).
+repeats = 3
+warm_cache = true
+cooldown_temp_c = 80   # safety gate only (no thermal throttling found in Step 0)
+cooldown_max_s = 60
+configs = [
+  "configs/resnet50/loader.toml",
+  "configs/resnet50/c1_runtime.toml",
+  "configs/resnet50/c2_tf32.toml",
+  "configs/resnet50/c3_bf16.toml",
+  "configs/resnet50/c4_channels_last.toml",
+  "configs/resnet50/c5_compile.toml",
+  "configs/resnet50/c6_fused_opt.toml",
+  "configs/bert/loader.toml",
+  "configs/bert/bc1_nosync.toml",
+  "configs/bert/bc2_tf32.toml",
+  "configs/bert/bc3_bf16.toml",
+  "configs/bert/bc4_sdpa.toml",
+  "configs/bert/bc5_compile.toml",
+  "configs/bert/bc6_fused.toml",
+]

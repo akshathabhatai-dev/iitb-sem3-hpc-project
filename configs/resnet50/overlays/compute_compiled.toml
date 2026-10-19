@@ -1,0 +1,8 @@
+# COMPUTE overlay: everything (= final compute): BF16 + NHWC + torch.compile + fused optimizer.
+[compute]
+precision = "bf16"
+channels_last = true
+compile = "default"
+cudnn_benchmark = true
+sync_every_step = false
+fused_optimizer = true

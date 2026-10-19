@@ -1,0 +1,16 @@
+# Step 2: data-pipeline rungs (Project 5), each end-to-end on the naive compute.
+repeats = 3
+warm_cache = true
+cooldown_temp_c = 80   # safety gate only (no thermal throttling found in Step 0)
+cooldown_max_s = 60
+configs = [
+  "configs/resnet50/r0_naive.toml",
+  "configs/resnet50/r1_workers.toml",
+  "configs/resnet50/r2_pinned_prefetch.toml",
+  "configs/resnet50/r3_uint8_gpu.toml",
+  "configs/resnet50/r4_shards.toml",
+  "configs/bert/b0_naive.toml",
+  "configs/bert/b1_pretokenized.toml",
+  "configs/bert/b2_dynamic_pad.toml",
+  "configs/bert/b3_buckets.toml",
+]

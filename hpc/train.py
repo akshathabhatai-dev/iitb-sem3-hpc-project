@@ -57,10 +57,16 @@ class Trainer:
         self.scaler = precision.grad_scaler(self.prec)
         self.loss_fn = nn.CrossEntropyLoss(label_smoothing=run.get("label_smoothing", 0.0))
         self.sync_every_step = bool(compute.get("sync_every_step", False))
-        self.flops_per_step = None
+        self.flops = {}  # padded sequence length (None for images) -> FLOPs of one fwd+bwd
         mode = compute.get("compile", "none")
-        self.fmodel = self.model if mode == "none" else torch.compile(
-            self.model, mode=None if mode == "default" else mode)
+        # CUDA-graph modes need a step boundary marker so graph outputs are not overwritten
+        self.cudagraphs = mode in ("reduce-overhead", "max-autotune")
+        if mode == "none":
+            self.fmodel = self.model
+        else:
+            # one graph per bucket shape (BERT) + train/eval variants; default limit (8) is tight
+            torch._dynamo.config.cache_size_limit = max(torch._dynamo.config.cache_size_limit, 32)
+            self.fmodel = torch.compile(self.model, mode=None if mode == "default" else mode)
         self.scheduler = None
 
     def count_flops(self, batch: dict) -> int:
@@ -73,7 +79,24 @@ class Trainer:
         self.opt.zero_grad(set_to_none=True)
         return fc.get_total_flops() + fc_bwd.get_total_flops()
 
+    def prepare_flops(self, first_batch: dict) -> None:
+        """Fill the FLOP cache: one entry for images; one per possible padded length for text."""
+        if "pixel_values" in first_batch:
+            self.flops[None] = self.count_flops(first_batch)
+            return
+        from hpc.data.text import possible_lengths
+        bs = first_batch["input_ids"].shape[0]
+        for length in possible_lengths(self.cfg["data"]):
+            ones = torch.ones(bs, length, dtype=torch.long, device="cuda")
+            self.flops[length] = self.count_flops(
+                {"input_ids": ones * 1000, "attention_mask": ones, "labels": first_batch["labels"]})
+
+    def flops_of(self, seq_len: int | None) -> int:
+        return self.flops[seq_len] if seq_len in self.flops else self.flops[max(k for k in self.flops)]
+
     def step(self, batch: dict, timer: StepTimer | None = None):
+        if self.cudagraphs:
+            torch.compiler.cudagraph_mark_step_begin()
         ph = timer.phase if timer else (lambda name: nvtx(name))
         with ph("fwd"), precision.autocast(self.prec):
             loss = forward_loss(self.fmodel, batch, self.loss_fn)
@@ -93,13 +116,24 @@ class Trainer:
         return loss
 
 
+def batch_info(cpu_batch: dict) -> dict:
+    """Shape facts read from the host batch (no GPU sync): padded length and real tokens for text."""
+    if "input_ids" not in cpu_batch:
+        return {}
+    ids, mask = cpu_batch["input_ids"], cpu_batch["attention_mask"]
+    info = {"seq_len": int(ids.shape[1]), "padded_tokens": int(ids.numel())}
+    if not mask.is_cuda:  # replay_gpu batches live on the GPU; counting would force a sync
+        info["real_tokens"] = int(mask.sum())
+    return info
+
+
 def next_batch(it, to_device, timer: StepTimer | None):
     t0 = time.perf_counter()
     with nvtx("load"):
         cpu_batch = next(it)
     wait = time.perf_counter() - t0
     if timer:
-        timer.begin_step(wait)
+        timer.begin_step(wait, batch_info(cpu_batch))
     with (timer.phase("h2d") if timer else nvtx("h2d")):
         return to_device(cpu_batch), wait
 
@@ -144,6 +178,12 @@ def stats(values: list[float], prefix: str) -> dict:
             f"{prefix}_cv": float(v.std() / v.mean()) if v.mean() else float("nan")}
 
 
+def unique_graphs() -> int:
+    """Graphs compiled so far by TorchDynamo in this process (0 for eager runs)."""
+    from torch._dynamo.utils import counters
+    return int(counters["stats"]["unique_graphs"])
+
+
 def peak_tflops(mode: str) -> float | None:
     path = RESULTS / "machine" / "ceilings.json"
     if not path.exists():
@@ -165,7 +205,7 @@ def run_bench(cfg: dict, suite: str, repeat: int, force: bool) -> dict:
         t_start = time.perf_counter()
         batch, _ = next_batch(it, to_device, None)
         t_flops = time.perf_counter()
-        tr.flops_per_step = tr.count_flops(batch)  # eager pass, excluded from first_step_s
+        tr.prepare_flops(batch)  # eager passes, excluded from first_step_s
         torch.cuda.synchronize()
         flops_s = time.perf_counter() - t_flops
         tr.step(batch)
@@ -190,6 +230,7 @@ def run_bench(cfg: dict, suite: str, repeat: int, force: bool) -> dict:
         warmup_s, warmup_steps = time.perf_counter() - warm_t0, steps
 
         # timed window
+        graphs_before = unique_graphs()
         torch.cuda.reset_peak_memory_stats()
         timer = StepTimer()
         cpu0 = proc_tree_cpu()
@@ -212,8 +253,18 @@ def run_bench(cfg: dict, suite: str, repeat: int, force: bool) -> dict:
     images = steps * bs
     cpu_s = sum(v - cpu0.get(pid, 0.0) for pid, v in cpu1.items())
     peak = peak_tflops(tr.prec)
-    achieved = tr.flops_per_step * steps / window_s / 1e12
+    total_flops = sum(tr.flops_of(r.get("seq_len")) for r in rows)
+    achieved = total_flops / window_s / 1e12
     data_wait = [r["data_wait_ms"] for r in rows]
+    text = {}
+    if rows and "seq_len" in rows[0]:
+        padded = sum(r["padded_tokens"] for r in rows)
+        real = sum(r["real_tokens"] for r in rows) if "real_tokens" in rows[0] else None
+        text = {"tokens_per_s": padded / window_s,
+                "useful_tokens_per_s": real / window_s if real is not None else None,
+                "padded_token_frac": 1 - real / padded if real is not None else None,
+                "seq_len_mean": float(np.mean([r["seq_len"] for r in rows])),
+                "distinct_seq_lens": len({r["seq_len"] for r in rows})}
     result = {
         "run_id": run_id, "suite": suite, "config": cfg["meta"]["name"], "config_file": cfg["meta"]["file"],
         "config_hash": config_hash(cfg), "repeat": repeat, "timestamp": fp["timestamp"],
@@ -229,8 +280,11 @@ def run_bench(cfg: dict, suite: str, repeat: int, force: bool) -> dict:
         **stats(data_wait, "data_wait_ms"),
         **{f"{p}_ms_mean": float(np.mean([r[f"{p}_ms"] for r in rows])) for p in ("h2d", "fwd", "bwd", "opt")},
         "cpu_core_s_per_sample": cpu_s / images,
-        "flops_per_step": tr.flops_per_step, "achieved_tflops": achieved,
+        **text,
+        "flops_per_step": total_flops / steps, "achieved_tflops": achieved,
         "pct_of_measured_peak": 100 * achieved / peak if peak else None,
+        "dynamo_unique_graphs": unique_graphs(),
+        "recompiles_in_window": unique_graphs() - graphs_before,  # >0: warmup missed a shape
         "peak_mem_alloc_mib": torch.cuda.max_memory_allocated() / 2**20,
         "peak_mem_reserved_mib": torch.cuda.max_memory_reserved() / 2**20,
         **tel.summary("window_start", "window_end"),
@@ -246,15 +300,22 @@ def run_bench(cfg: dict, suite: str, repeat: int, force: bool) -> dict:
     return result
 
 
-def run_converge(cfg: dict, epochs: int, eval_subset: int, force: bool, tag: str) -> None:
+def run_converge(cfg: dict, epochs: int, eval_subset: int, force: bool, tag: str,
+                 max_steps: int | None = None, eval_limit: int | None = None) -> None:
+    """Train for real. ``max_steps``/``eval_limit`` exist only for smoke tests (results not valid)."""
     pre = preflight(strict=not force)
     fp = fingerprint()
     run, model = cfg["run"], cfg["run"]["model"]
     tr = Trainer(cfg)
     from hpc.data import vision, text
     loader = (vision.build_loader(cfg, "train") if model == "resnet50" else text.build_loader(cfg, "train"))
-    to_device = (vision.ToDevice(cfg["data"], cfg["compute"]) if model == "resnet50" else text.ToDevice(cfg["data"]))
-    total_steps = epochs * len(loader)
+    to_device = (vision.ToDevice(cfg["data"], cfg["compute"], train=True) if model == "resnet50"
+                 else text.ToDevice(cfg["data"]))
+    try:
+        steps_per_epoch = len(loader)
+    except TypeError:  # streaming shards (IterableDataset) have no len()
+        steps_per_epoch = vision.split_size(cfg, "train") // run["batch_size"]
+    total_steps = epochs * steps_per_epoch
     warmup = max(1, int(run.get("warmup_frac", 0.06) * total_steps))
 
     def lr_lambda(s):
@@ -266,15 +327,21 @@ def run_converge(cfg: dict, epochs: int, eval_subset: int, force: bool, tag: str
 
     subset_items = None
     if model == "resnet50":
-        all_test = vision.read_split(vision.DATA / "food-101", "test")
+        all_test = vision.read_split(vision.data_root(cfg), "test")  # same names in both roots
         rng = random.Random(1234)
         subset_items = rng.sample(all_test, eval_subset) if eval_subset else all_test
+        if eval_limit:
+            subset_items = subset_items[:eval_limit]
 
     run_id = f"{cfg['meta']['name']}-{tag}-{datetime.now():%Y%m%d-%H%M%S}"
     base = {"run_id": run_id, "config": cfg["meta"]["name"], "config_hash": config_hash(cfg),
             "seed": run.get("seed", 0), **{k: fp.get(k) for k in FINGERPRINT_KEYS}, **pre}
+    # smoke-limited runs never mix into the real convergence results
+    out_csv = RESULTS / "raw" / ("converge_smoke.csv" if (max_steps or eval_limit) else "converge.csv")
     train_s = 0.0
     wall0 = time.perf_counter()
+    done_steps = 0
+    text_eval_batches = max(1, eval_limit // run["batch_size"]) if eval_limit and model != "resnet50" else None
     with Telemetry(interval_s=1.0) as tel:
         for epoch in range(1, epochs + 1):
             t0 = time.perf_counter()
@@ -284,38 +351,49 @@ def run_converge(cfg: dict, epochs: int, eval_subset: int, force: bool, tag: str
                 batch = to_device(cpu_batch)
                 loss_sum += tr.step(batch).detach().float()
                 n += 1
+                done_steps += 1
+                if n >= steps_per_epoch or (max_steps and done_steps >= max_steps):
+                    break  # streaming shards never end on their own
             torch.cuda.synchronize()
             train_s += time.perf_counter() - t0
             t_eval = time.perf_counter()
-            acc = evaluate_items(tr, cfg, subset_items)
+            acc = evaluate_items(tr, cfg, subset_items, text_eval_batches)
             row = {**base, "epoch": epoch, "train_s_cum": train_s, "wall_s_cum": time.perf_counter() - wall0,
                    "eval_s": time.perf_counter() - t_eval, "train_loss": (loss_sum / n).item(),
                    "val_acc": acc, "val_set": f"subset{eval_subset}" if subset_items else "full",
                    **tel.summary()}
-            append_rows(RESULTS / "raw" / "converge.csv", [row])
+            append_rows(out_csv, [row])
             print(f"epoch {epoch}: loss {row['train_loss']:.3f}  val_acc {acc:.4f}  "
                   f"train {train_s / 60:.1f} min", flush=True)
-        if model == "resnet50" and eval_subset:
+            if max_steps and done_steps >= max_steps:
+                break
+        if model == "resnet50" and eval_subset and not eval_limit:
             full = evaluate_items(tr, cfg, None)
-            append_rows(RESULTS / "raw" / "converge.csv",
+            append_rows(out_csv,
                         [{**base, "epoch": epochs, "train_s_cum": train_s,
                           "wall_s_cum": time.perf_counter() - wall0, "val_acc": full, "val_set": "full"}])
             print(f"full test accuracy: {full:.4f}")
         tel.to_csv(RESULTS / "raw" / "runs" / run_id / "telemetry.csv")
 
 
-def evaluate_items(tr: Trainer, cfg: dict, items) -> float:
+def evaluate_items(tr: Trainer, cfg: dict, items, max_batches: int | None = None) -> float:
     from hpc.data import vision, text
     if cfg["run"]["model"] == "resnet50":
-        loader = vision.build_loader(cfg, "test", items)
-        to_device = vision.ToDevice(cfg["data"], cfg["compute"])
+        if items is None:
+            items = vision.read_split(vision.data_root(cfg), "test")
+        loader = vision.build_loader(cfg, "test", items)  # a file list: always per-file reads
+        to_device = vision.ToDevice(cfg["data"], cfg["compute"], train=False)
     else:
         loader = text.build_loader(cfg, "test")
         to_device = text.ToDevice(cfg["data"])
     tr.fmodel.eval()
     correct = total = 0
     with torch.no_grad(), precision.autocast(tr.prec):
-        for cpu_batch in loader:
+        for i, cpu_batch in enumerate(loader):
+            if max_batches and i >= max_batches:
+                break
+            if tr.cudagraphs:
+                torch.compiler.cudagraph_mark_step_begin()
             batch = to_device(cpu_batch)
             if "pixel_values" in batch:
                 logits = tr.fmodel(batch["pixel_values"])
@@ -335,6 +413,8 @@ def main() -> None:
     ap.add_argument("--repeat", type=int, default=0)
     ap.add_argument("--epochs", type=int, default=5)
     ap.add_argument("--eval-subset", type=int, default=5000, help="resnet50: per-epoch eval subset (0 = full)")
+    ap.add_argument("--max-steps", type=int, default=None, help="converge smoke test only: stop after N steps")
+    ap.add_argument("--eval-limit", type=int, default=None, help="converge smoke test only: eval on N samples")
     ap.add_argument("--seed", type=int, default=None)
     ap.add_argument("--set", nargs="*", default=[], help="override, e.g. bench.window_s=20 data.num_workers=4")
     ap.add_argument("--force", action="store_true", help="run even if pre-flight fails (dev only)")
@@ -354,7 +434,8 @@ def main() -> None:
     if args.mode == "bench":
         run_bench(cfg, args.suite, args.repeat, args.force)
     else:
-        run_converge(cfg, args.epochs, args.eval_subset, args.force, tag=f"s{cfg['run'].get('seed', 0)}")
+        run_converge(cfg, args.epochs, args.eval_subset, args.force, tag=f"s{cfg['run'].get('seed', 0)}",
+                     max_steps=args.max_steps, eval_limit=args.eval_limit)
 
 
 if __name__ == "__main__":

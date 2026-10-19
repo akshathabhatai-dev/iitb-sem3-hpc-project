@@ -1,0 +1,2 @@
+# POINTER: the input pipeline the BERT compute ladder runs on (fixed pad-128 shapes).
+inherits = "b1_pretokenized.toml"

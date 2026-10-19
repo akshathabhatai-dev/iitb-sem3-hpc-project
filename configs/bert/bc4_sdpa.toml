@@ -1,0 +1,5 @@
+# BC4 fused attention: scaled_dot_product_attention instead of eager matmul-softmax-matmul.
+inherits = "bc3_bf16.toml"
+
+[compute]
+attn = "sdpa"

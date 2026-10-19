@@ -1,0 +1,19 @@
+# Final campaign: ResNet-50 data x compute matrix, 3 repeats (~1 h).
+# Rows: naive / tuned (workers + pinned + stream prefetch) / full input pipeline.
+# Columns: naive FP32 / BF16 + NHWC / compiled. Shows the bottleneck migrating (Amdahl):
+# a faster GPU only pays off once the input pipeline can keep up.
+repeats = 3
+warm_cache = true
+cooldown_temp_c = 80
+cooldown_max_s = 60
+configs = [
+  "configs/resnet50/r0_naive.toml + configs/resnet50/overlays/compute_fp32_naive.toml",
+  "configs/resnet50/r0_naive.toml + configs/resnet50/overlays/compute_bf16_nhwc.toml",
+  "configs/resnet50/r0_naive.toml + configs/resnet50/overlays/compute_compiled.toml",
+  "configs/resnet50/r2_pinned_prefetch.toml + configs/resnet50/overlays/compute_fp32_naive.toml",
+  "configs/resnet50/r2_pinned_prefetch.toml + configs/resnet50/overlays/compute_bf16_nhwc.toml",
+  "configs/resnet50/r2_pinned_prefetch.toml + configs/resnet50/overlays/compute_compiled.toml",
+  "configs/resnet50/loader.toml + configs/resnet50/overlays/compute_fp32_naive.toml",
+  "configs/resnet50/loader.toml + configs/resnet50/overlays/compute_bf16_nhwc.toml",
+  "configs/resnet50/loader.toml + configs/resnet50/overlays/compute_compiled.toml",
+]

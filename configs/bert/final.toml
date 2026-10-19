@@ -1,0 +1,7 @@
+# FINAL variant: every optimisation, including length buckets (padding waste removed).
+# Provisional until evaluation fixes the compile mode -- see docs/RUNBOOK.md 'Calibrate'.
+inherits = "bc6_fused.toml"
+
+[data]
+padding = "buckets"
+buckets = [16, 32, 64, 128]

@@ -1,0 +1,5 @@
+# C2 TF32: tensor-core math with float32 storage (matmul + cuDNN conv).
+inherits = "c1_runtime.toml"
+
+[compute]
+precision = "tf32"

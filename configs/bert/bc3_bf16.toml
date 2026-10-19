@@ -1,0 +1,5 @@
+# BC3 mixed precision: BF16 autocast.
+inherits = "bc2_tf32.toml"
+
+[compute]
+precision = "bf16"

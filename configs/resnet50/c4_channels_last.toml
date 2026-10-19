@@ -1,0 +1,6 @@
+# C4 memory layout: NHWC (channels_last) -- removes cuDNN's NCHW<->NHWC transposes
+# around tensor-core convolutions.
+inherits = "c3_bf16.toml"
+
+[compute]
+channels_last = true

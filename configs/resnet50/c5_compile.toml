@@ -1,0 +1,5 @@
+# C5 kernel fusion: torch.compile (Inductor default mode, Triton kernels).
+inherits = "c4_channels_last.toml"
+
+[compute]
+compile = "default"

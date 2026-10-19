@@ -3,7 +3,8 @@
 ## Plans
 
 - Every approved plan is saved to `docs/plan/` as `YYYY-MM-DD-<slug>.md` (verbatim copy of the approved plan) before implementation starts.
-- Current plan: [docs/plan/2026-10-18-project1-training-optimisation.md](docs/plan/2026-10-18-project1-training-optimisation.md)
+- Study plan (design, rungs, metrics, protocol): [docs/plan/2026-10-18-project1-training-optimisation.md](docs/plan/2026-10-18-project1-training-optimisation.md)
+- Current execution plan (all code first, evaluation later via `docs/RUNBOOK.md`): [docs/plan/2026-10-19-coding-first-variants.md](docs/plan/2026-10-19-coding-first-variants.md)
 
 ## Environment and running
 

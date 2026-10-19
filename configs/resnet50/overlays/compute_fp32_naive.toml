@@ -1,0 +1,8 @@
+# COMPUTE overlay: the naive compute (baseline compute keys only).
+[compute]
+precision = "fp32_ieee"
+channels_last = false
+compile = "none"
+cudnn_benchmark = false
+sync_every_step = true
+fused_optimizer = false
