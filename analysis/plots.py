@@ -384,7 +384,7 @@ def fig_kernel_roofline(model: str) -> None:
     frames = []
     for variant in ("baseline", "final"):
         base = RESULTS / "profiles" / variant / model / "ncu"
-        runs = sorted(p for p in base.glob("*") if (p / "ncu_raw.csv").exists()) if base.exists() else []
+        runs = sorted(p for p in base.glob("*") if any(p.glob("ncu_raw*.csv"))) if base.exists() else []
         if runs:
             k = kernels(runs[-1])
             frames.append(pd.DataFrame({"label": f"{variant} kernels", "ai": k["arithmetic_intensity"],

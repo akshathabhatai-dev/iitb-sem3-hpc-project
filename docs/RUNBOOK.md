@@ -162,16 +162,18 @@ time-stamped folder, so repeat as often as needed:
 ```powershell
 uv run python -m tools.profile --model resnet50 --variant baseline --tool nsys
 uv run python -m tools.profile --model resnet50 --variant final --tool torch --label rerun
-uv run python -m tools.profile --model bert --variant final --tool ncu          # top-3 kernels of the latest nsys run
+uv run python -m tools.profile --model bert --variant final --tool ncu          # top-3 kernel families of the latest nsys run
 uv run python -m tools.profile --model resnet50 --variant final --tool ncu --kernels "regex:implicit_gemm"
 uv run python -m tools.profile --model resnet50 --variant r3_uint8_gpu --tool pyspy
 uv run python -m tools.profile --model resnet50 --variant final --tool bench --repeats 5
 uv run python -m analysis.compare --model resnet50 --a r1_workers --b final
 ```
 Tools: `bench` (timed runs → `results/raw/variants.csv`), `torch` (Perfetto trace + HTA), `nsys`
-(open `raw/nsys.nsys-rep` in the Nsight Systems GUI), `ncu` (open `raw/ncu.ncu-rep` in Nsight
-Compute; `uv run python -m analysis.ncu <folder>` gives roofline coordinates), `pyspy`
-(`flamegraph.svg` in a browser), `all`.
+(open `raw/nsys.nsys-rep` in the Nsight Systems GUI), `ncu` (one pass per kernel *family*, e.g.
+`ampere_bf16_s1688gemm`, because autotuning and Triton change exact kernel names run to run; open
+`raw/ncu_<i>.ncu-repz` in Nsight Compute; `uv run python -m analysis.ncu <folder>` gives per-kernel
+arithmetic intensity, TFLOPS, tensor-pipe % and DRAM speed-of-light), `pyspy` (`flamegraph.svg` in a
+browser; follows DataLoader workers), `all`. Expect ncu to take ~2 min per family.
 
 ## 7. Switching scope
 
@@ -196,7 +198,8 @@ Compute; `uv run python -m analysis.ncu <folder>` gives roofline coordinates), `
 |---|---|
 | `Pre-flight failed: not on AC power` / power mode | Plug in; Power mode = Best performance (§0). |
 | ncu prints the `ERR_NVGPUCTRPERM` fix | NVIDIA Control Panel as admin → Developer → Manage GPU Performance Counters → all users. |
-| nsys report has no CUDA kernels | `tools.profile` already launches the base interpreter directly (the venv `python.exe` is a launcher). Check that `raw/nsys.nsys-rep` exists and look at `nsys_profile.log`. |
+| nsys/ncu: empty report, "No reports were generated", or `No module named 'torch'` in the log | The profiled app must run in the venv: `tools.profile` starts it via `tools/venv_exec.py` (the venv `python.exe` is a launcher, and Nsight drops its environment variable). Reproduce without the profiler: `& (uv run python -c "import psutil; print(psutil.Process().exe())") tools/venv_exec.py -m tools.profile_run --config <cfg> --steps 3 --warmup-s 10`. |
+| ncu: `no kernel matched family ...` | That kernel family was not chosen this run (cuDNN/cuBLAS autotuning). The other families still ran; for a specific kernel pass `--kernels "regex:<name>"` (names are listed in `ncu_<i>.log`). |
 | `torch.compile` errors after a driver/PyTorch change | Delete `%USERPROFILE%\.cache\hpc-train-opt\` (Inductor + Triton caches) and rerun. |
 | CUDA out of memory | Batch sizes are fixed (ResNet 64, BERT 32) and fit; close other GPU apps (`nvidia-smi`). |
 | A run is ~3x slower than its neighbours | Check the row's `power_limit_mean_w` / `cpu_pct_mean`: something else was using the CPU. Delete the row and re-run the suite (it resumes). |

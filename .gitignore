@@ -9,6 +9,7 @@ data/
 # large profiler outputs (listed in results/profiles/MANIFEST.md instead)
 *.nsys-rep
 *.ncu-rep
+*.ncu-repz
 *.sqlite
 *.pt.trace.json
 *.pt.trace.json.gz
