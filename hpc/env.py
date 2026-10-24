@@ -243,18 +243,6 @@ def _smoke_compile_transformer():
     return _compile_check(model, torch.randn(8, 128, 256, device="cuda"))
 
 
-def _smoke_decode_jpeg_cuda():
-    import torch
-    from torchvision.io import decode_jpeg, encode_jpeg
-    img = (torch.rand(3, 384, 512) * 255).to(torch.uint8)
-    data = encode_jpeg(img, quality=90)
-    cpu = decode_jpeg(data)
-    gpu = decode_jpeg(data, device="cuda")
-    diff = (gpu.cpu().int() - cpu.int()).abs().max().item()
-    batch = decode_jpeg([data] * 8, device="cuda")
-    return f"nvJPEG ok, max |gpu-cpu| = {diff} levels, batched x{len(batch)} ok"
-
-
 def _smoke_power_under_load():
     """Load the GPU for ~6 s and check the power sensor reports something plausible."""
     import torch
@@ -288,7 +276,6 @@ SMOKE_TESTS = [
     ("bf16_matmul", _smoke_bf16_matmul),
     ("compile_cnn", _smoke_compile_cnn),
     ("compile_transformer", _smoke_compile_transformer),
-    ("decode_jpeg_cuda", _smoke_decode_jpeg_cuda),
     ("power_under_load", _smoke_power_under_load),
     ("nsight_tools", _smoke_tools),
 ]

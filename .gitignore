@@ -4,7 +4,7 @@ __pycache__/
 *.pyc
 
 # datasets and derived data (re-created by tools/prepare_data.py)
-data/
+/data/
 
 # large profiler outputs (listed in results/profiles/MANIFEST.md instead)
 *.nsys-rep

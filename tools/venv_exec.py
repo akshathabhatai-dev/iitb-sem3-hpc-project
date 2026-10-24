@@ -8,7 +8,8 @@ interpreter directly needs the venv activated some other way, and Nsight Compute
 Systems do not forward the __PYVENV_LAUNCHER__ variable the launcher relies on. This
 bootstrap activates the venv explicitly instead -- no environment variables involved:
   - the venv's site-packages (with .pth processing) and the repo root go on sys.path;
-  - tools/ is removed from sys.path (tools/profile.py would shadow the stdlib `profile`).
+  - tools/ (this script's folder, put first on sys.path by Python) is removed, so no module in it
+    can shadow a stdlib module of the same name.
 Spawned DataLoader workers need nothing extra: multiprocessing starts them from this same base
 interpreter and ships the parent's sys.path to each child. (Pointing workers at the venv
 launcher instead breaks them: queue handles are duplicated into the launcher, not the real

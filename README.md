@@ -41,22 +41,24 @@ Without uv: `uv export --frozen > requirements.lock` and `pip install -r require
 Benchmark prerequisites (the harness refuses to run otherwise):
 AC power; Windows *Power mode = Best performance*; reference recorded once with
 `uv run python -m hpc.env --record-reference`; NVIDIA Control Panel *CUDA - Sysmem Fallback Policy = Prefer No Sysmem Fallback*.
-Profiling additionally needs Nsight Systems/Compute and GPU performance counters enabled for all users.
+Profiling additionally needs Nsight Systems/Compute and GPU performance counters enabled for all users
+(see the guides' §1).
 
 ## Running
 
 | What | Command |
 |---|---|
 | Machine model (roofline, PCIe, decode, thermal, CPU threads) | `uv run python -m tools.mb_roofline` · `tools.mb_pcie` · `tools.mb_decode` · `tools.mb_thermal` · `tools.mb_cpu_threads` |
+| BERT padding waste per padding policy (SST-2, CPU only) | `uv run python -m tools.mb_padding` |
 | One benchmark run | `uv run python -m hpc.train --config configs/resnet50/baseline.toml --mode bench --suite adhoc` |
 | A suite (interleaved repeats, resumable) | `uv run python -m hpc.bench --suite step2_data` |
 | Convergence run | `uv run python -m hpc.train --config configs/resnet50/baseline.toml --mode converge --epochs 5` |
 | Max batch per precision | `uv run python -m tools.max_batch --config configs/resnet50/baseline.toml --precision fp32_ieee` |
-| Profile a variant (bench/torch/nsys/ncu/pyspy/all) | `uv run python -m tools.profile --model resnet50 --variant final --tool nsys` |
-| Compare two variants | `uv run python -m analysis.compare --model resnet50 --a baseline --b final` |
-| Pipeline correctness checks | `uv run python -m tools.check_pipelines` |
+| Summarise a suite (speedup per model) | `uv run python -m analysis.tables --suite final --baseline resnet50/baseline bert/baseline` |
+| Profile a stage (by hand: Nsight Systems / Compute, RAMMap, py-spy) | [docs/GUIDE_resnet50.md](docs/GUIDE_resnet50.md) · [docs/GUIDE_bert.md](docs/GUIDE_bert.md) |
+| Cold-cache run (admin, RAMMap) | [docs/GUIDE_resnet50.md](docs/GUIDE_resnet50.md) §7b |
+| Pipeline correctness checks (run before the Step 2 suite, RUNBOOK §3) | `uv run python -m tools.check_pipelines` |
 | Smoke-test every config | `uv run python -m tools.smoke_configs` |
-| Cold-cache run (admin) | `.\tools\cold_cache_run.ps1 -Config <cfg> -RamMap <path to RAMMap64.exe>` |
 
 ## Measurement protocol
 
@@ -69,9 +71,9 @@ numbers; every row records git SHA, config hash, versions, pre-flight state and 
 
 ```
 hpc/        harness: env (pre-flight, smoke tests), telemetry, timing, precision, models, data/, train, bench
-tools/      microbenchmarks, data preparation, profile.py (one command for every profiler), checks
+tools/      microbenchmarks, data preparation, checks; profile_run.py + venv_exec.py (what Nsight launches)
 configs/    <model>/: baseline, one TOML per proposal-stage change (inherits its parent), final;
             resnet50/step1/: the GPU-demand diagnostic; suites/: what runs together
 results/    raw/ CSVs (committed), machine/ ceilings + smoke results, profiles/ (large traces git-ignored)
-docs/       project analysis, runtime estimates, approved plans (docs/plan/)
+docs/       RUNBOOK (timing), GUIDE_resnet50 / GUIDE_bert (profiling), project analysis, approved plans (docs/plan/)
 ```

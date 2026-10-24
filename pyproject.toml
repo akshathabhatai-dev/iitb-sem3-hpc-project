@@ -19,7 +19,6 @@ dependencies = [
     "nvidia-ml-py",
     "psutil",
     "py-spy",
-    "HolisticTraceAnalysis",
 ]
 
 [tool.uv]

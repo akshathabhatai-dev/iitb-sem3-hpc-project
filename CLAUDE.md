@@ -6,6 +6,8 @@
 - Study plan (design, rungs, metrics, protocol): [docs/plan/2026-10-18-project1-training-optimisation.md](docs/plan/2026-10-18-project1-training-optimisation.md)
 - Current execution plan (all code first, evaluation later via `docs/RUNBOOK.md`): [docs/plan/2026-10-19-coding-first-variants.md](docs/plan/2026-10-19-coding-first-variants.md)
 - Config layout (stage-named files): [docs/plan/2026-10-24-stage-named-configs.md](docs/plan/2026-10-24-stage-named-configs.md)
+- Profiling by hand, suites only for timing (supersedes the scripted profiling in the plans above): [docs/plan/2026-10-24-manual-profiling-guides.md](docs/plan/2026-10-24-manual-profiling-guides.md)
+- `hpc/` audit, unreached code paths removed: [docs/plan/2026-10-24-hpc-dead-code.md](docs/plan/2026-10-24-hpc-dead-code.md)
 
 ## Environment and running
 
@@ -18,8 +20,11 @@
 - Benchmarks must pass `hpc.env.preflight` (AC power, reference power limit/mode). `--force` is for development only; results produced with it are not valid data.
 - One experiment on the machine at a time — the input pipeline is CPU-bound, so anything else running contaminates results.
 - Every optimisation is a new config file inheriting its parent; don't change a rung's behaviour in place after it has been measured.
-- Config files are named after the proposal's stages: `configs/<model>/stage<N><letter>_<change>.toml` (stage 0 is `baseline.toml`, `final.toml` points at the last stage). Step 1 is finished: its diagnostic configs were removed (settings live in every `results/raw/step1_*.csv` row and in git history), except `configs/resnet50/step1/s0_replay_gpu.toml`, which the final matrix uses for the GPU-demand line. To run one stage's data under another stage's compute, compose inline in a suite: `"a.toml + b.toml[compute]"` (no overlay files).
+- Config files are named after the proposal's stages: `configs/<model>/stage<N><letter>_<change>.toml` (stage 0 is `baseline.toml`, `final.toml` points at the last stage). Step 1 is finished: its diagnostic configs, and the data sources and options only they used (`synthetic_cpu`, `replay_cpu`, BERT replay, `run.intra_op_threads`), were removed (settings live in every `results/raw/step1_*.csv` row and in git history), except `configs/resnet50/step1/s0_replay_gpu.toml`, which the final matrix uses for the GPU-demand line. To run one stage's data under another stage's compute, compose inline in a suite: `"a.toml + b.toml[compute]"` (no overlay files).
 - Commit result CSVs; never commit large traces (`*.nsys-rep`, `*.ncu-rep`, torch traces).
-- Profile through `uv run python -m tools.profile --model <m> --variant <name> --tool <t>` (it launches the base
-  interpreter directly so profilers see the real process; output folders are time-stamped, never overwritten).
-- The evaluation procedure is `docs/RUNBOOK.md`; keep it in sync when commands or configs change.
+- Suites are for timing only. Profiling is manual, per `docs/GUIDE_resnet50.md` / `docs/GUIDE_bert.md`: Nsight launches
+  `tools/profile_run.py` through `tools/venv_exec.py` on the base interpreter, never via `uv run` (the venv python is a
+  launcher). Don't re-add Python code for what Nsight Systems/Compute show directly. Gate ncu with
+  `--profile-from-start off`, not an NVTX range: backward kernels run on the autograd thread.
+- The evaluation procedure is `docs/RUNBOOK.md` (timing) plus the two guides (profiling); keep all three in sync when
+  commands or configs change.

@@ -9,7 +9,7 @@ seed = 0
 lr = 0.02
 label_smoothing = 0.1
 pretrained = true
-cache_state = "warm"     # informational; tools/cold_cache_run.ps1 sets "cold"
+cache_state = "warm"     # informational; the cold-cache runs (docs/GUIDE_resnet50.md, RAMMap) set "cold"
 
 [data]
 source = "files"         # per-file JPEGs decoded with PIL
