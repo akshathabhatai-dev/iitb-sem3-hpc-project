@@ -38,7 +38,7 @@ def check(name: str, ok: bool, detail: str) -> None:
 
 
 def gpu_normalise_matches_cpu() -> None:
-    cfg = load("configs/resnet50/r3_uint8_gpu.toml")
+    cfg = load("configs/resnet50/stage2a_uint8_gpu.toml")
     cfg["data"].update(num_workers=0, prefetcher="none")
     batch = next(iter(vision.build_loader(cfg, "train")))
     x8 = batch["pixel_values"]

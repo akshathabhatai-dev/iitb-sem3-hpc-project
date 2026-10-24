@@ -1,3 +1,34 @@
-# BASELINE variant: the deliberately naive configuration. Frozen -- never edit.
-# Identical to base.toml / b0_naive.toml; profile it any time with tools.profile --variant baseline.
-inherits = "base.toml"
+# Stage 0 (Baseline): BERT-base-uncased fine-tuned on SST-2.
+# The deliberately naive configuration every speed-up is compared against. Frozen -- never edit.
+# The only full config: every stage inherits it (directly or via the previous stage).
+
+[run]
+model = "bert"
+batch_size = 32
+seed = 0
+lr = 2e-5
+label_smoothing = 0.0
+warmup_frac = 0.06
+
+[data]
+source = "on_the_fly"    # tokenise each sentence inside __getitem__
+max_length = 128         # every sequence padded to 128
+num_workers = 0
+persistent_workers = false
+prefetch_factor = 2
+pin_memory = false
+
+[compute]
+precision = "fp32_ieee"
+attn = "eager"           # unfused attention
+compile = "none"
+cudnn_benchmark = false
+sync_every_step = true
+fused_optimizer = false
+
+[bench]
+warmup_min_s = 45
+warmup_max_s = 300
+plateau_span_s = 30
+window_s = 60
+min_steps = 100

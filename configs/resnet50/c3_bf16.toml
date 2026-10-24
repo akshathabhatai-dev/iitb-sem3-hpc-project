@@ -1,5 +1,0 @@
-# C3 mixed precision: BF16 autocast (TF32 kept for ops autocast leaves in float32).
-inherits = "c2_tf32.toml"
-
-[compute]
-precision = "bf16"

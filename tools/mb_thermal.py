@@ -1,8 +1,8 @@
 """Thermal characterisation: how long until this laptop GPU reaches steady state?
 
-    uv run python -m tools.mb_thermal --config configs/resnet50/s0_synthetic_gpu.toml --minutes 10
+    uv run python -m tools.mb_thermal --config configs/resnet50/step1/s0_replay_gpu.toml --minutes 10
 
-Trains on a GPU-resident synthetic batch (no loader, so only the GPU heats)
+Trains on one real batch replayed from GPU memory (no loader, so only the GPU heats)
 from a cool start, logging telemetry at 5 Hz and throughput in 5 s bins. The
 time-to-plateau and the boost -> sustained clock drop set the warmup/cooldown
 constants of the benchmark protocol and give the report its thermal figure.
@@ -31,7 +31,7 @@ from hpc.data import make_source
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--config", default="configs/resnet50/s0_synthetic_gpu.toml")
+    ap.add_argument("--config", default="configs/resnet50/step1/s0_replay_gpu.toml")
     ap.add_argument("--precision", default=None, help="override compute.precision (e.g. bf16)")
     ap.add_argument("--minutes", type=float, default=10)
     ap.add_argument("--start-temp", type=float, default=50, help="cool down to this before starting")

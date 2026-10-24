@@ -1,6 +1,6 @@
 """Summarise a benchmark suite: one row per config, median across repeats.
 
-    uv run python -m analysis.tables --suite step1_baseline [--baseline r0_naive]
+    uv run python -m analysis.tables --suite step2_data [--baseline resnet50/baseline]
 
 Prints a markdown table and writes results/summary/<suite>.csv.
 """

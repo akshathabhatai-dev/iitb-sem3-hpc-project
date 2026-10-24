@@ -274,11 +274,14 @@ def fig_supply_demand() -> None:
     s1 = RESULTS / "raw" / "step1_replay.csv"
     if s1.exists():
         d = pd.read_csv(s1)
-        demand["FP32 (naive compute)"] = d[d["config_file"] == "configs/resnet50/s0_replay_gpu.toml"]["samples_per_s"].median()
+        # by name, not path: the Step-1 rows predate the move into configs/resnet50/step1/
+        rows = d[(d["config"] == "s0_replay_gpu") & (d["run.model"] == "resnet50")]
+        demand["FP32 (naive compute)"] = rows["samples_per_s"].median()
     fm = RESULTS / "raw" / "final_matrix.csv"
     if fm.exists():
         d = pd.read_csv(fm)
-        for key, label in (("compute_bf16_nhwc", "BF16 + NHWC"), ("compute_compiled", "BF16 + NHWC + compile")):
+        for key, label in (("stage4a_channels_last[compute]", "BF16 + NHWC"),
+                           ("stage4c_fused_opt[compute]", "BF16 + NHWC + compile")):
             rows = d[d["config"] == f"s0_replay_gpu+{key}"]
             if len(rows):
                 demand[label] = rows["samples_per_s"].median()
@@ -326,12 +329,14 @@ def fig_waterfall(model: str) -> None:
 def fig_matrix() -> None:
     """Data level x compute level heatmap (single-hue sequential)."""
     df = pd.read_csv(RESULTS / "raw" / "final_matrix.csv")
-    rows = {"r0_naive": "naive loader", "r2_pinned_prefetch": "tuned loader", "loader": "full loader"}
-    cols = {"compute_fp32_naive": "FP32", "compute_bf16_nhwc": "BF16 + NHWC", "compute_compiled": "+ compile"}
+    rows = {"baseline": "naive loader", "stage1b_prefetch": "tuned loader", "stage2b_shards": "full loader"}
+    # column key = what is appended to the row config ("" = the row alone, i.e. naive FP32 compute)
+    cols = {"": "FP32", "+stage4a_channels_last[compute]": "BF16 + NHWC",
+            "+stage4c_fused_opt[compute]": "+ compile"}
     grid = np.full((3, 3), np.nan)
     for i, r in enumerate(rows):
         for j, c in enumerate(cols):
-            sel = df[df["config"] == f"{r}+{c}"]["samples_per_s"]
+            sel = df[df["config"] == f"{r}{c}"]["samples_per_s"]
             if len(sel):
                 grid[i, j] = sel.median()
     fig, ax = plt.subplots(figsize=(5.6, 3.6))

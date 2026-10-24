@@ -1,6 +1,6 @@
 # Stall ladder S3 / storage tier "cold NVMe": flush the Windows standby list, then benchmark.
 # Must run from an ELEVATED PowerShell (RAMMap needs admin to empty the standby list).
-#   .\tools\cold_cache_run.ps1 -Config configs/resnet50/r0_naive.toml -RamMap C:\Tools\RAMMap\RAMMap64.exe
+#   .\tools\cold_cache_run.ps1 -Config configs/resnet50/baseline.toml -RamMap C:\Tools\RAMMap\RAMMap64.exe
 # With 64 GB RAM all of Food-101 (5 GB) stays in the page cache after one pass, so without this
 # flush every "disk" measurement silently becomes a RAM measurement.
 param(

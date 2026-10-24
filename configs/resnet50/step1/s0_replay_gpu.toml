@@ -1,7 +1,7 @@
 # Stall ladder S0 (fair version): one REAL batch from the naive loader, replayed from GPU memory.
 # Removes the loader but keeps real data statistics (random synthetic data draws more power per
-# FLOP and runs at lower clocks under the 50 W cap -- see s0_synthetic_gpu).
-inherits = "base.toml"
+# FLOP and runs at lower clocks under the 50 W cap -- Step-1 finding 4, results/notes/step1_progress.md).
+inherits = "../baseline.toml"
 
 [data]
 source = "replay_gpu"

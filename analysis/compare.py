@@ -1,7 +1,7 @@
 """Side-by-side comparison of two variants of one model.
 
     uv run python -m analysis.compare --model resnet50                  # baseline vs final
-    uv run python -m analysis.compare --model bert --a b1_pretokenized --b final
+    uv run python -m analysis.compare --model bert --a stage2a_pretokenized --b final
 
 Benchmark numbers: median over every row of that config in results/raw/variants.csv
 (written by tools.profile --tool bench) and, if absent there, in any suite CSV.
@@ -37,7 +37,7 @@ METRICS = [  # column, label, format
 
 def bench_rows(model: str, variant: str) -> pd.DataFrame:
     """Rows whose settings match the variant: matched by config hash, not file name, so e.g.
-    baseline.toml picks up runs of the identical r0_naive.toml."""
+    baseline.toml also picks up the Step-1 runs recorded as r0_naive (same settings)."""
     h = config_hash(load(f"configs/{model}/{variant}.toml"))
     frames = []
     for path in [RESULTS / "raw" / "variants.csv", *sorted((RESULTS / "raw").glob("*.csv"))]:

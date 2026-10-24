@@ -1,0 +1,5 @@
+# Stage 4a (Fewer, bigger GPU ops): scaled_dot_product_attention instead of eager matmul-softmax-matmul.
+inherits = "stage3c_bf16.toml"
+
+[compute]
+attn = "sdpa"

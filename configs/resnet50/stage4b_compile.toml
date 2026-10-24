@@ -1,0 +1,5 @@
+# Stage 4b (Fewer, bigger GPU ops): torch.compile (Inductor default mode, Triton kernels).
+inherits = "stage4a_channels_last.toml"
+
+[compute]
+compile = "default"

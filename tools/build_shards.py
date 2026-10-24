@@ -6,7 +6,7 @@ One parallel pass over train and test (multiprocessing; the "do the work once"
 optimisation) resizes every image so its short side is 256 px (images already
 smaller are kept byte-identical) and writes:
 
-    data/food-101-256/shards/<split>-NNNNN.tar   WebDataset tar shards (r4_shards training input)
+    data/food-101-256/shards/<split>-NNNNN.tar   WebDataset tar shards (stage2b_shards training input)
     data/food-101-256/images/<class>/<id>.jpg    the same JPEGs per file (evaluation reads these)
     data/food-101-256/meta/                       copy of the official split lists
 

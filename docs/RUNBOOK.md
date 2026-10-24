@@ -52,9 +52,9 @@ torch.profiler + HTA (`results/profiles/baseline/*/torch/`), padding stats (`res
 
 ```powershell
 # 1.4 max batch (ResNet already has fp32_ieee; BERT already has fp32_ieee)
-uv run python -m tools.max_batch --config configs/resnet50/base.toml --precision bf16
-uv run python -m tools.max_batch --config configs/resnet50/base.toml --precision bf16 --channels-last
-uv run python -m tools.max_batch --config configs/bert/base.toml --precision bf16
+uv run python -m tools.max_batch --config configs/resnet50/baseline.toml --precision bf16
+uv run python -m tools.max_batch --config configs/resnet50/baseline.toml --precision bf16 --channels-last
+uv run python -m tools.max_batch --config configs/bert/baseline.toml --precision bf16
 
 # 1.5 convergence references: start before leaving the laptop (nothing else may run)
 uv run python -m hpc.train --config configs/resnet50/baseline.toml --mode converge --epochs 5; `
@@ -76,55 +76,55 @@ git add results docs; git commit -m "Step 1 baseline measured"; git tag v0-basel
 
 ## 2. Calibrate (before measuring Steps 2–3) — ~40 min
 
-These two choices fix rungs that have not been measured yet, so editing them is allowed.
+These two choices fix stages that have not been measured yet, so editing them is allowed.
 
-**2.1 DataLoader workers (sets `r1_workers`).** Supply curves for three pipelines:
+**2.1 DataLoader workers (sets `stage1a_workers`).** Supply curves for three pipelines:
 ```powershell
-uv run python -m tools.mb_loader --config configs/resnet50/r0_naive.toml
-uv run python -m tools.mb_loader --config configs/resnet50/r3_uint8_gpu.toml --skip-stall
-uv run python -m tools.mb_loader --config configs/resnet50/r4_shards.toml --skip-stall
+uv run python -m tools.mb_loader --config configs/resnet50/baseline.toml
+uv run python -m tools.mb_loader --config configs/resnet50/stage2a_uint8_gpu.toml --skip-stall
+uv run python -m tools.mb_loader --config configs/resnet50/stage2b_shards.toml --skip-stall
 ```
 (~10 min each; `results/raw/loader_supply.csv`, `loader_epoch_stall.csv`.) Pick the **knee** of the
-`r0_naive` curve: the smallest worker count within ~5 % of its plateau. Expect the knee near the
-P-core count. Put it in `configs/resnet50/r1_workers.toml` (`num_workers = N`) and note why.
+`baseline` curve: the smallest worker count within ~5 % of its plateau. Expect the knee near the
+P-core count. Put it in `configs/resnet50/stage1a_workers.toml` (`num_workers = N`) and note why.
 
-**2.2 Compile mode (sets `c5_compile`).** Default Inductor is the plan. Optional quick check of the
+**2.2 Compile mode (sets `stage4b_compile`).** Default Inductor is the plan. Optional quick check of the
 CUDA-graph mode against it (Windows' WDDM driver makes launch overhead expensive):
 ```powershell
-uv run python -m hpc.train --config configs/resnet50/c5_compile.toml --mode bench --suite calibrate
-uv run python -m hpc.train --config configs/resnet50/c5_compile.toml --mode bench --suite calibrate --set compute.compile=reduce-overhead
+uv run python -m hpc.train --config configs/resnet50/stage4b_compile.toml --mode bench --suite calibrate
+uv run python -m hpc.train --config configs/resnet50/stage4b_compile.toml --mode bench --suite calibrate --set compute.compile=reduce-overhead
 ```
 If reduce-overhead is clearly faster (>3 %) and stable, set `compile = "reduce-overhead"` in
-`configs/resnet50/c5_compile.toml` (and the same check for `configs/bert/bc5_compile.toml`).
+`configs/resnet50/stage4b_compile.toml` (and the same check for `configs/bert/stage4b_compile.toml`).
 Record the decision in the notes. Then commit.
 
 ---
 
-## 3. Step 2 — data pipeline (Project 5) — ~45 min unattended
+## 3. Step 2 — data pipeline, proposal stages 1–2 (Project 5) — ~35 min unattended
 
 ```powershell
 uv run python -m hpc.bench --suite step2_data
-uv run python -m analysis.tables --suite step2_data --baseline resnet50/r0_naive
+uv run python -m analysis.tables --suite step2_data --baseline resnet50/baseline
 uv run python -m analysis.plots data
 ```
 Optional spot profile where the timeline *is* the evidence (stream prefetcher overlapping H2D):
-`uv run python -m tools.profile --model resnet50 --variant r2_pinned_prefetch --tool nsys`.
+`uv run python -m tools.profile --model resnet50 --variant stage1b_prefetch --tool nsys`.
 
-**Done when**: 9 configs × 3 repeats in `results/raw/step2_data.csv`, CV ≤ ~3 % (table column
+**Done when**: 7 configs × 3 repeats in `results/raw/step2_data.csv`, CV ≤ ~3 % (table column
 `run_cv`), `results/notes/step2_data.md` written → commit, `git tag v1-data`.
 
 ---
 
-## 4. Step 3 — compute (Project 1) — ~75 min unattended (first compiles included)
+## 4. Step 3 — compute, proposal stages 3–4 + BERT stage 5 (Project 1) — ~85 min unattended (first compiles included)
 
 ```powershell
 uv run python -m hpc.bench --suite step3_compute
-uv run python -m analysis.tables --suite step3_compute --baseline resnet50/loader
+uv run python -m analysis.tables --suite step3_compute --baseline resnet50/stage2b_shards
 ```
-Optional spot profiles: `--variant c4_channels_last --tool nsys` (NCHW↔NHWC transpose kernels gone),
-`--variant c5_compile --tool nsys` (kernel count drops), BERT `--variant bc6_fused --tool nsys`.
+Optional spot profiles: `--variant stage4a_channels_last --tool nsys` (NCHW↔NHWC transpose kernels gone),
+`--variant stage4b_compile --tool nsys` (kernel count drops), BERT `--variant stage4c_fused_opt --tool nsys`.
 
-Write the **"why ~1.8× and not 2×"** analysis from `c2_tf32` → `c3_bf16` (per-phase times in the
+Write the **"why ~1.8× and not 2×"** analysis from `stage3b_tf32` → `stage3c_bf16` (per-phase times in the
 CSV + top kernels from the profiles), and the convergence spot check:
 ```powershell
 uv run python -m hpc.train --config configs/resnet50/final.toml --mode converge --epochs 5 --seed 0
@@ -157,16 +157,16 @@ within ±1 pp of the baseline reference, `results/notes/final.md` written → co
 
 ## 6. Profile any variant, any time
 
-Baseline and final are named variants. Any rung can be profiled too. Every call writes a new
+Baseline and final are named variants. Any stage can be profiled too. Every call writes a new
 time-stamped folder, so repeat as often as needed:
 ```powershell
 uv run python -m tools.profile --model resnet50 --variant baseline --tool nsys
 uv run python -m tools.profile --model resnet50 --variant final --tool torch --label rerun
 uv run python -m tools.profile --model bert --variant final --tool ncu          # top-3 kernel families of the latest nsys run
 uv run python -m tools.profile --model resnet50 --variant final --tool ncu --kernels "regex:implicit_gemm"
-uv run python -m tools.profile --model resnet50 --variant r3_uint8_gpu --tool pyspy
+uv run python -m tools.profile --model resnet50 --variant stage2a_uint8_gpu --tool pyspy
 uv run python -m tools.profile --model resnet50 --variant final --tool bench --repeats 5
-uv run python -m analysis.compare --model resnet50 --a r1_workers --b final
+uv run python -m analysis.compare --model resnet50 --a stage1a_workers --b final
 ```
 Tools: `bench` (timed runs → `results/raw/variants.csv`), `torch` (Perfetto trace + HTA), `nsys`
 (open `raw/nsys.nsys-rep` in the Nsight Systems GUI), `ncu` (one pass per kernel *family*, e.g.
@@ -177,8 +177,8 @@ browser; follows DataLoader workers), `all`. Expect ncu to take ~2 min per famil
 
 ## 7. Switching scope
 
-- **Project 1 only**: edit `configs/resnet50/loader.toml` → `inherits = "r2_pinned_prefetch.toml"`,
-  skip §3 and the r3/r4 rows. Everything else is unchanged.
+- **Project 1 only**: edit `configs/resnet50/stage3a_nosync.toml` → `inherits = "stage1b_prefetch.toml"`,
+  skip §3 and the stage 2a/2b rows. Everything else is unchanged.
 - **Project 5 only**: run §1–§3 and `final_matrix`; the compute ladder (§4) becomes optional.
 
 ## 8. Time budget
@@ -187,8 +187,8 @@ browser; follows DataLoader workers), `all`. Expect ncu to take ~2 min per famil
 |---|---|---|
 | 1 Baseline | ~1.5 h | ~2 h (convergence) |
 | 2 Calibrate | ~40 min | — |
-| 3 Step 2 | ~15 min | ~45 min |
-| 4 Step 3 | ~30 min | ~75 min + 75 min convergence |
+| 3 Step 2 | ~15 min | ~35 min |
+| 4 Step 3 | ~30 min | ~85 min + 75 min convergence |
 | 5 Final | ~1.5 h | ~3.3 h + ~2 h convergence |
 | **Total** | **~4.5 h** | **~11 h** (fits in 2–3 nights) |
 

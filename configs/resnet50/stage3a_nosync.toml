@@ -1,0 +1,8 @@
+# Stage 3a (Number precision -- remove the per-step wait): no per-step loss.item() host<->device
+# sync, plus cuDNN autotuning. First compute stage: runs on the full input pipeline (stage 2b).
+# Project-1-only scope: point inherits at "stage1b_prefetch.toml" instead.
+inherits = "stage2b_shards.toml"
+
+[compute]
+cudnn_benchmark = true
+sync_every_step = false

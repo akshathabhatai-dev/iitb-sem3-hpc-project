@@ -1,6 +1,0 @@
-# D3 data movement: ship uint8 (4x fewer PCIe bytes), cast + normalise on the GPU
-# (removes ~1.26 ms/image of CPU work measured in Step 0).
-inherits = "r2_pinned_prefetch.toml"
-
-[data]
-transfer = "uint8_gpu"

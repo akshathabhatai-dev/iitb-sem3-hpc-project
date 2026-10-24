@@ -1,7 +1,0 @@
-# B3 length buckets: length-sorted batches padded to the smallest of 16/32/64/128 --
-# minimal padding with only 4 static shapes (compile/CUDA-graph friendly). Off-chain branch from b1.
-inherits = "b1_pretokenized.toml"
-
-[data]
-padding = "buckets"
-buckets = [16, 32, 64, 128]

@@ -1,2 +1,0 @@
-# B0: the naive BERT baseline (identical to base.toml).
-inherits = "base.toml"

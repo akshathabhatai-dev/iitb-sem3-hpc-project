@@ -2,9 +2,9 @@
 
     uv run python -m tools.profile --model resnet50 --variant baseline --tool nsys
     uv run python -m tools.profile --model resnet50 --variant final --tool all
-    uv run python -m tools.profile --model bert --variant bc3_bf16 --tool torch --label after-fix
+    uv run python -m tools.profile --model bert --variant stage3c_bf16 --tool torch --label after-fix
 
---variant is any config in configs/<model>/ (baseline, final, or a rung such as r2_pinned_prefetch).
+--variant is any config in configs/<model>/ (baseline, final, or a stage such as stage1b_prefetch).
 
 Tools
     bench   N timed runs with the standard protocol -> rows in results/raw/variants.csv
@@ -225,7 +225,7 @@ TOOL_FNS = {"bench": tool_bench, "torch": tool_torch, "nsys": tool_nsys, "ncu": 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--model", required=True, choices=("resnet50", "bert"))
-    ap.add_argument("--variant", required=True, help="config name in configs/<model>/ (baseline, final, a rung)")
+    ap.add_argument("--variant", required=True, help="config name in configs/<model>/ (baseline, final, a stage)")
     ap.add_argument("--tool", required=True, choices=(*TOOLS, "all"))
     ap.add_argument("--repeats", type=int, default=3, help="bench: number of timed runs")
     ap.add_argument("--label", default=None, help="suffix for the output folder name")

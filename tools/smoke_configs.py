@@ -4,7 +4,7 @@
     uv run python -m tools.smoke_configs --only bert     # configs whose path contains "bert"
     uv run python -m tools.smoke_configs --keep          # keep the smoke CSV/run folders for debugging
 
-For every config in configs/resnet50 and configs/bert (overlays excluded) plus every inline
+For every config in configs/resnet50 and configs/bert (step1/ included) plus every inline
 composition in the suites ("a.toml + b.toml"), runs a few training steps with --force and
 checks the result row (throughput > 0, steps taken, compiled configs actually compiled,
 text configs report token accounting). Then a converge smoke (20 steps, 256 eval samples)
@@ -33,7 +33,7 @@ SMOKE_SET = ["bench.warmup_min_s=2", "bench.warmup_max_s=8", "bench.plateau_span
 
 def all_configs() -> list[str]:
     files = [p.relative_to(ROOT).as_posix() for model in ("resnet50", "bert")
-             for p in sorted((ROOT / "configs" / model).rglob("*.toml")) if "overlays" not in p.parts]
+             for p in sorted((ROOT / "configs" / model).rglob("*.toml"))]
     combos = []
     for suite in sorted((ROOT / "configs" / "suites").glob("*.toml")):
         combos += [c for c in tomllib.loads(suite.read_text())["configs"] if "+" in c and c not in combos]

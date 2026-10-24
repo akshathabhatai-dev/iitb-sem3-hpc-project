@@ -1,7 +1,7 @@
 """One training loop for every ladder rung.
 
-    uv run python -m hpc.train --config configs/resnet50/r0_naive.toml --mode bench --suite step1
-    uv run python -m hpc.train --config configs/resnet50/r0_naive.toml --mode converge --epochs 5
+    uv run python -m hpc.train --config configs/resnet50/baseline.toml --mode bench --suite step1
+    uv run python -m hpc.train --config configs/resnet50/baseline.toml --mode converge --epochs 5
 
 bench    thermal protocol: warm up until SM clock and temperature plateau (>= warmup_min_s),
          then a timed window (>= window_s and >= min_steps). One row per run is appended

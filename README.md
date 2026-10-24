@@ -8,6 +8,24 @@ Every optimisation is a config file whose diff from its parent *is* the optimisa
 `configs/<model>/baseline.toml` (naive) and `configs/<model>/final.toml` (all optimisations) are the named
 variants to profile and compare. **How to run the evaluation: [docs/RUNBOOK.md](docs/RUNBOOK.md).**
 
+Config files follow the stages of the [proposal](docs/HPC-Capstone-Proposal.pdf), one file per change
+(`configs/<model>/stage<N><letter>_<change>.toml`, each inheriting the one before):
+
+| Proposal stage | ResNet-50 | BERT |
+|---|---|---|
+| 0 Baseline | `baseline` | `baseline` |
+| 1 Data loading | `stage1a_workers`, `stage1b_prefetch` | (workers come with stage 2a) |
+| 2 Moving & storing data | `stage2a_uint8_gpu`, `stage2b_shards` | `stage2a_pretokenized` |
+| 3 Number precision | `stage3a_nosync`, `stage3b_tf32`, `stage3c_bf16` | `stage3a_nosync`, `stage3b_tf32`, `stage3c_bf16` |
+| 4 Fewer, bigger GPU ops | `stage4a_channels_last`, `stage4b_compile`, `stage4c_fused_opt` | `stage4a_sdpa`, `stage4b_compile`, `stage4c_fused_opt` |
+| 5 Padding | — | `stage5a_dynamic_pad`, `stage5b_buckets` (alternatives on top of 4c) |
+
+`final.toml` points at the last stage. `configs/resnet50/step1/s0_replay_gpu.toml` (one real batch
+replayed from GPU memory) is the one Step-1 diagnostic still used: it measures the GPU's demand in the
+final matrix. The other Step-1 diagnostics are finished and were removed; their settings are in every
+`results/raw/step1_*.csv` row and in git history. `configs/suites/` lists what runs together; the
+data × compute matrix composes configs inline, e.g. `"stage1b_prefetch.toml + stage4a_channels_last.toml[compute]"`.
+
 ## Setup (Windows 11, NVIDIA GPU)
 
 ```powershell
@@ -30,10 +48,10 @@ Profiling additionally needs Nsight Systems/Compute and GPU performance counters
 | What | Command |
 |---|---|
 | Machine model (roofline, PCIe, decode, thermal, CPU threads) | `uv run python -m tools.mb_roofline` · `tools.mb_pcie` · `tools.mb_decode` · `tools.mb_thermal` · `tools.mb_cpu_threads` |
-| One benchmark run | `uv run python -m hpc.train --config configs/resnet50/r0_naive.toml --mode bench --suite adhoc` |
-| A suite (interleaved repeats, resumable) | `uv run python -m hpc.bench --suite step1_baseline` |
-| Convergence run | `uv run python -m hpc.train --config configs/resnet50/r0_naive.toml --mode converge --epochs 5` |
-| Max batch per precision | `uv run python -m tools.max_batch --config configs/resnet50/base.toml --precision fp32_ieee` |
+| One benchmark run | `uv run python -m hpc.train --config configs/resnet50/baseline.toml --mode bench --suite adhoc` |
+| A suite (interleaved repeats, resumable) | `uv run python -m hpc.bench --suite step2_data` |
+| Convergence run | `uv run python -m hpc.train --config configs/resnet50/baseline.toml --mode converge --epochs 5` |
+| Max batch per precision | `uv run python -m tools.max_batch --config configs/resnet50/baseline.toml --precision fp32_ieee` |
 | Profile a variant (bench/torch/nsys/ncu/pyspy/all) | `uv run python -m tools.profile --model resnet50 --variant final --tool nsys` |
 | Compare two variants | `uv run python -m analysis.compare --model resnet50 --a baseline --b final` |
 | Pipeline correctness checks | `uv run python -m tools.check_pipelines` |
@@ -52,8 +70,8 @@ numbers; every row records git SHA, config hash, versions, pre-flight state and 
 ```
 hpc/        harness: env (pre-flight, smoke tests), telemetry, timing, precision, models, data/, train, bench
 tools/      microbenchmarks, data preparation, profile.py (one command for every profiler), checks
-configs/    baseline/final variants + one TOML per ladder rung (inherits its parent); overlays/ hold
-            compute-only settings for "a.toml + b.toml" compositions; suites/ list what runs together
+configs/    <model>/: baseline, one TOML per proposal-stage change (inherits its parent), final;
+            resnet50/step1/: the GPU-demand diagnostic; suites/: what runs together
 results/    raw/ CSVs (committed), machine/ ceilings + smoke results, profiles/ (large traces git-ignored)
 docs/       project analysis, runtime estimates, approved plans (docs/plan/)
 ```

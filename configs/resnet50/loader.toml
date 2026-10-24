@@ -1,3 +1,0 @@
-# POINTER: the input pipeline the compute ladder runs on.
-# Full scope (P1+P5): r4_shards. To re-scope to Project 1 only, point it at "r2_pinned_prefetch.toml".
-inherits = "r4_shards.toml"

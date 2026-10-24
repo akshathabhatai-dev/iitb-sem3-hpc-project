@@ -1,9 +1,0 @@
-# COMPUTE overlay: runtime hygiene + BF16 + NHWC, eager (= c4_channels_last compute).
-# Matrix column "BF16 + NHWC".
-[compute]
-precision = "bf16"
-channels_last = true
-compile = "none"
-cudnn_benchmark = true
-sync_every_step = false
-fused_optimizer = false

@@ -1,0 +1,5 @@
+# Stage 4c (Fewer, bigger GPU ops): fused AdamW.
+inherits = "stage4b_compile.toml"
+
+[compute]
+fused_optimizer = true

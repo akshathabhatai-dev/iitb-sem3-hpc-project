@@ -1,12 +1,12 @@
 """Input-pipeline SUPPLY: how many images/s can the CPU side deliver, with no GPU work?
 
-    uv run python -m tools.mb_loader --config configs/resnet50/r3_uint8_gpu.toml
-    uv run python -m tools.mb_loader --config configs/resnet50/r0_naive.toml --workers 0 2 4 8 --seconds 20
+    uv run python -m tools.mb_loader --config configs/resnet50/stage2a_uint8_gpu.toml
+    uv run python -m tools.mb_loader --config configs/resnet50/baseline.toml --workers 0 2 4 8 --seconds 20
 
 1. Worker sweep: for each num_workers, iterate the configured DataLoader (host batches
    only), warm up (CPU turbo decays to sustained power within ~1 min), then count
    images for --seconds. Gives the supply curve (img/s vs workers) and CPU core-ms per
-   image; the knee sets r1_workers. Overlaid on the GPU's consumption rate per compute
+   image; the knee sets stage1a_workers. Overlaid on the GPU's consumption rate per compute
    config it shows when a run is input-bound (supply < demand).
 2. Epoch-boundary stall: time-to-first-batch of epochs 2-3 with and without persistent
    workers. Windows *spawns* workers, so re-creating them every epoch is expensive.

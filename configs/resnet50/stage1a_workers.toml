@@ -1,6 +1,6 @@
-# D1 multiprocessing: DataLoader workers (count provisional until the loader sweep
+# Stage 1a (Data loading): DataLoader worker processes (count provisional until the loader sweep
 # sets the knee) + persistent workers (Windows spawns workers; re-spawning each epoch is costly).
-inherits = "r0_naive.toml"
+inherits = "baseline.toml"
 
 [data]
 num_workers = 8

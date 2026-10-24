@@ -1,0 +1,6 @@
+# Stage 2a (Moving & storing data): ship uint8 (4x fewer PCIe bytes), cast + normalise on the GPU
+# (removes ~1.26 ms/image of CPU work measured in Step 0).
+inherits = "stage1b_prefetch.toml"
+
+[data]
+transfer = "uint8_gpu"

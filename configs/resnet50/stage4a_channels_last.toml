@@ -1,0 +1,6 @@
+# Stage 4a (Fewer, bigger GPU ops): NHWC (channels_last) memory layout -- removes cuDNN's
+# NCHW<->NHWC transposes around tensor-core convolutions.
+inherits = "stage3c_bf16.toml"
+
+[compute]
+channels_last = true

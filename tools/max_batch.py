@@ -1,6 +1,6 @@
 """Largest batch (multiple of 8) that trains without OOM, per precision.
 
-    uv run python -m tools.max_batch --config configs/resnet50/base.toml --precision fp32_ieee
+    uv run python -m tools.max_batch --config configs/resnet50/baseline.toml --precision fp32_ieee
 
 Uses a GPU-resident synthetic batch so only model memory matters. Requires the
 NVIDIA "CUDA - Sysmem Fallback Policy" = Prefer No Sysmem Fallback; otherwise

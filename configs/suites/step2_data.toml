@@ -1,16 +1,15 @@
-# Step 2: data-pipeline rungs (Project 5), each end-to-end on the naive compute.
+# Step 2: proposal stages 1-2 (data loading, moving & storing data; Project 5), each end-to-end
+# on the naive compute. BERT's stage 5 (padding) builds on stage 4, so it runs in step3_compute.
 repeats = 3
 warm_cache = true
 cooldown_temp_c = 80   # safety gate only (no thermal throttling found in Step 0)
 cooldown_max_s = 60
 configs = [
-  "configs/resnet50/r0_naive.toml",
-  "configs/resnet50/r1_workers.toml",
-  "configs/resnet50/r2_pinned_prefetch.toml",
-  "configs/resnet50/r3_uint8_gpu.toml",
-  "configs/resnet50/r4_shards.toml",
-  "configs/bert/b0_naive.toml",
-  "configs/bert/b1_pretokenized.toml",
-  "configs/bert/b2_dynamic_pad.toml",
-  "configs/bert/b3_buckets.toml",
+  "configs/resnet50/baseline.toml",
+  "configs/resnet50/stage1a_workers.toml",
+  "configs/resnet50/stage1b_prefetch.toml",
+  "configs/resnet50/stage2a_uint8_gpu.toml",
+  "configs/resnet50/stage2b_shards.toml",
+  "configs/bert/baseline.toml",
+  "configs/bert/stage2a_pretokenized.toml",
 ]
