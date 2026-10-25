@@ -1,5 +1,0 @@
-# Stall ladder S0 for BERT: pad-128 batch resident on the GPU.
-inherits = "base.toml"
-
-[data]
-source = "synthetic_gpu"

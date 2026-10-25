@@ -1,5 +1,0 @@
-# BC5 kernel fusion: torch.compile (fuses GELU, LayerNorm, dropout, residual adds).
-inherits = "bc4_sdpa.toml"
-
-[compute]
-compile = "default"

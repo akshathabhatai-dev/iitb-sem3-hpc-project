@@ -1,0 +1,5 @@
+# Stage 3b (Number precision): TF32 tensor-core math with float32 storage (matmul + cuDNN conv).
+inherits = "stage3a_nosync.toml"
+
+[compute]
+precision = "tf32"

@@ -1,0 +1,5 @@
+# Stage 4b (Fewer, bigger GPU ops): torch.compile (fuses GELU, LayerNorm, dropout, residual adds).
+inherits = "stage4a_sdpa.toml"
+
+[compute]
+compile = "default"

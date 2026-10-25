@@ -1,6 +1,0 @@
-# Stall ladder S1 (fair version): the same real batch replayed from pageable host memory + H2D copy.
-inherits = "base.toml"
-
-[data]
-source = "replay_cpu"
-pin_memory = false

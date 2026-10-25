@@ -1,6 +1,7 @@
 # Final campaign: ResNet-50 data x compute matrix, 3 repeats (~1 h).
-# Rows: naive / tuned (workers + pinned + stream prefetch) / full input pipeline.
-# Columns: naive FP32 / BF16 + NHWC / compiled. Shows the bottleneck migrating (Amdahl):
+# Rows: naive (stage 0) / tuned (stage 1b: workers + pinned + stream prefetch) / full (stage 2b) input pipeline.
+# Columns: naive FP32 (the row config alone) / BF16 + NHWC (stage 4a's [compute]) / everything
+# (stage 4c's [compute]: + compile + fused optimizer). Shows the bottleneck migrating (Amdahl):
 # a faster GPU only pays off once the input pipeline can keep up.
 # The two s0_replay_gpu entries (a real batch resident on the GPU) measure the GPU's DEMAND at
 # each faster compute level -- the horizontal lines of the supply-vs-demand figure.
@@ -9,15 +10,15 @@ warm_cache = true
 cooldown_temp_c = 80
 cooldown_max_s = 60
 configs = [
-  "configs/resnet50/r0_naive.toml + configs/resnet50/overlays/compute_fp32_naive.toml",
-  "configs/resnet50/r0_naive.toml + configs/resnet50/overlays/compute_bf16_nhwc.toml",
-  "configs/resnet50/r0_naive.toml + configs/resnet50/overlays/compute_compiled.toml",
-  "configs/resnet50/r2_pinned_prefetch.toml + configs/resnet50/overlays/compute_fp32_naive.toml",
-  "configs/resnet50/r2_pinned_prefetch.toml + configs/resnet50/overlays/compute_bf16_nhwc.toml",
-  "configs/resnet50/r2_pinned_prefetch.toml + configs/resnet50/overlays/compute_compiled.toml",
-  "configs/resnet50/loader.toml + configs/resnet50/overlays/compute_fp32_naive.toml",
-  "configs/resnet50/loader.toml + configs/resnet50/overlays/compute_bf16_nhwc.toml",
-  "configs/resnet50/loader.toml + configs/resnet50/overlays/compute_compiled.toml",
-  "configs/resnet50/s0_replay_gpu.toml + configs/resnet50/overlays/compute_bf16_nhwc.toml",
-  "configs/resnet50/s0_replay_gpu.toml + configs/resnet50/overlays/compute_compiled.toml",
+  "configs/resnet50/baseline.toml",
+  "configs/resnet50/baseline.toml + configs/resnet50/stage4a_channels_last.toml[compute]",
+  "configs/resnet50/baseline.toml + configs/resnet50/stage4c_fused_opt.toml[compute]",
+  "configs/resnet50/stage1b_prefetch.toml",
+  "configs/resnet50/stage1b_prefetch.toml + configs/resnet50/stage4a_channels_last.toml[compute]",
+  "configs/resnet50/stage1b_prefetch.toml + configs/resnet50/stage4c_fused_opt.toml[compute]",
+  "configs/resnet50/stage2b_shards.toml",
+  "configs/resnet50/stage2b_shards.toml + configs/resnet50/stage4a_channels_last.toml[compute]",
+  "configs/resnet50/stage2b_shards.toml + configs/resnet50/stage4c_fused_opt.toml[compute]",
+  "configs/resnet50/step1/s0_replay_gpu.toml + configs/resnet50/stage4a_channels_last.toml[compute]",
+  "configs/resnet50/step1/s0_replay_gpu.toml + configs/resnet50/stage4c_fused_opt.toml[compute]",
 ]

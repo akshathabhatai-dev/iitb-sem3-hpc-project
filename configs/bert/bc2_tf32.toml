@@ -1,5 +1,0 @@
-# BC2 TF32 tensor-core math for float32 GEMMs.
-inherits = "bc1_nosync.toml"
-
-[compute]
-precision = "tf32"

@@ -1,7 +1,0 @@
-# B2 dynamic padding: pad each batch to its longest sequence, rounded up to a
-# multiple of 8 (tensor-core alignment). Off-chain branch from b1.
-inherits = "b1_pretokenized.toml"
-
-[data]
-padding = "dynamic"
-pad_multiple = 8

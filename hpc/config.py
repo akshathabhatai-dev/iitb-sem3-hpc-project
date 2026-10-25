@@ -1,12 +1,9 @@
-"""TOML experiment configs with inheritance and overlays.
+"""TOML experiment configs with inheritance.
 
-Each ladder rung is a small file that names its parent via ``inherits`` and
-overrides only what changes, so the diff between rungs *is* the optimisation.
-
-``inherits`` may also be a list, merged left to right before the file's own
-keys: ``inherits = ["r3_uint8_gpu.toml", "overlays/compute_bf16_nhwc.toml"]``
-puts any data rung on any compute level (the data x compute matrix, and the
-Project-5-only scope, are built this way).
+Files are named after the proposal's stages (``stage<N><letter>_<change>.toml``).
+Each one names its parent via ``inherits`` and overrides only what changes, so
+the diff between stages *is* the optimisation. ``inherits`` may also be a list,
+merged left to right before the file's own keys.
 """
 
 from __future__ import annotations
@@ -27,23 +24,29 @@ def _merge(base: dict, over: dict) -> dict:
 
 
 def load(path: str | Path) -> dict:
-    """Load a config file, or an inline composition ``"a.toml + b.toml"`` (merged left to right).
+    """Load a config file, or an inline composition ``"a.toml + b.toml[compute]"`` (merged left to right).
 
-    Compositions put a data rung on a compute overlay without a file of their own
+    A ``[section]`` suffix keeps only that table of the resolved file, so one stage's
+    data pipeline can run under another stage's compute without a file of its own
     (the data x compute matrix in configs/suites/final_matrix.toml).
     """
     if isinstance(path, str) and "+" in path:
         parts = [p.strip() for p in path.split("+")]
         cfg: dict = {}
+        names = []
         for p in parts:
-            cfg = _merge(cfg, {k: v for k, v in load(p).items() if k != "meta"})
-        cfg["meta"] = {"name": "+".join(Path(p).stem for p in parts),
-                       "file": " + ".join(Path(p).as_posix() for p in parts)}
+            file, _, section = p.removesuffix("]").partition("[")
+            part = {k: v for k, v in load(file).items() if k != "meta"}
+            if section:
+                part = {section: part[section]}
+            cfg = _merge(cfg, part)
+            names.append(Path(file).stem + (f"[{section}]" if section else ""))
+        cfg["meta"] = {"name": "+".join(names), "file": " + ".join(parts)}
         return cfg
     path = Path(path)
     if not path.is_absolute():
         path = ROOT / path
-    path = path.resolve()  # parents may be referenced as ../x.toml from matrix/ and p5/
+    path = path.resolve()  # step1/ configs reference their parent as ../baseline.toml
     with open(path, "rb") as f:
         cfg = tomllib.load(f)
     parents = cfg.pop("inherits", None) or []

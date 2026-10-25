@@ -1,7 +1,7 @@
 """One training loop for every ladder rung.
 
-    uv run python -m hpc.train --config configs/resnet50/r0_naive.toml --mode bench --suite step1
-    uv run python -m hpc.train --config configs/resnet50/r0_naive.toml --mode converge --epochs 5
+    uv run python -m hpc.train --config configs/resnet50/baseline.toml --mode bench --suite step1
+    uv run python -m hpc.train --config configs/resnet50/baseline.toml --mode converge --epochs 5
 
 bench    thermal protocol: warm up until SM clock and temperature plateau (>= warmup_min_s),
          then a timed window (>= window_s and >= min_steps). One row per run is appended
@@ -47,8 +47,6 @@ class Trainer:
         self.cfg = cfg
         run, compute = cfg["run"], cfg["compute"]
         seed_all(run.get("seed", 0))
-        if run.get("intra_op_threads"):
-            torch.set_num_threads(run["intra_op_threads"])  # default: one per physical core (16)
         self.prec = compute.get("precision", "fp32_ieee")
         self.prec_flags = precision.apply(self.prec)
         torch.backends.cudnn.benchmark = bool(compute.get("cudnn_benchmark"))
@@ -122,7 +120,7 @@ def batch_info(cpu_batch: dict) -> dict:
         return {}
     ids, mask = cpu_batch["input_ids"], cpu_batch["attention_mask"]
     info = {"seq_len": int(ids.shape[1]), "padded_tokens": int(ids.numel())}
-    if not mask.is_cuda:  # replay_gpu batches live on the GPU; counting would force a sync
+    if not mask.is_cuda:  # synthetic_gpu batches live on the GPU; counting would force a sync
         info["real_tokens"] = int(mask.sum())
     return info
 

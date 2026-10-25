@@ -54,7 +54,7 @@ def ceilings() -> dict:
 
 # ------------------------------------------------------------------ machine model
 
-def fig_roofline(kernels: pd.DataFrame | None = None, name: str = "machine_roofline") -> None:
+def fig_roofline() -> None:
     """Empirical roofline: measured sustained ceilings at the laptop's power limit."""
     c = ceilings()["roofline"]
     bw = c["peak_dram_gbps"] * 1e9
@@ -68,17 +68,13 @@ def fig_roofline(kernels: pd.DataFrame | None = None, name: str = "machine_roofl
                     ha="right", va="bottom", color=INK2, fontsize=8)
     ax.annotate(f"DRAM {c['peak_dram_gbps']:.0f} GB/s", (0.4, 0.4 * bw / 1e12), xytext=(-14, 12),
                 textcoords="offset points", rotation=33, color=INK2, fontsize=8, ha="center")
-    if kernels is not None and not kernels.empty:
-        for i, (label, g) in enumerate(kernels.groupby("label", sort=False)):
-            ax.scatter(g["ai"], g["tflops"], s=36, color=SLOTS[3 + i], edgecolors=SURFACE, linewidths=1.5,
-                       label=label, zorder=3)
     ax.set_xscale("log")
     ax.set_yscale("log")
     ax.set_xlabel("Arithmetic intensity (FLOP / byte)")
     ax.set_ylabel("Attainable TFLOPS")
     ax.set_title("Empirical roofline — RTX 3000 Ada Laptop at its 50 W limit", loc="left")
     ax.legend(loc="lower right")
-    save(fig, name)
+    save(fig, "machine_roofline")
 
 
 def fig_pcie() -> None:
@@ -274,11 +270,14 @@ def fig_supply_demand() -> None:
     s1 = RESULTS / "raw" / "step1_replay.csv"
     if s1.exists():
         d = pd.read_csv(s1)
-        demand["FP32 (naive compute)"] = d[d["config_file"] == "configs/resnet50/s0_replay_gpu.toml"]["samples_per_s"].median()
+        # by name, not path: the Step-1 rows predate the move into configs/resnet50/step1/
+        rows = d[(d["config"] == "s0_replay_gpu") & (d["run.model"] == "resnet50")]
+        demand["FP32 (naive compute)"] = rows["samples_per_s"].median()
     fm = RESULTS / "raw" / "final_matrix.csv"
     if fm.exists():
         d = pd.read_csv(fm)
-        for key, label in (("compute_bf16_nhwc", "BF16 + NHWC"), ("compute_compiled", "BF16 + NHWC + compile")):
+        for key, label in (("stage4a_channels_last[compute]", "BF16 + NHWC"),
+                           ("stage4c_fused_opt[compute]", "BF16 + NHWC + compile")):
             rows = d[d["config"] == f"s0_replay_gpu+{key}"]
             if len(rows):
                 demand[label] = rows["samples_per_s"].median()
@@ -326,12 +325,14 @@ def fig_waterfall(model: str) -> None:
 def fig_matrix() -> None:
     """Data level x compute level heatmap (single-hue sequential)."""
     df = pd.read_csv(RESULTS / "raw" / "final_matrix.csv")
-    rows = {"r0_naive": "naive loader", "r2_pinned_prefetch": "tuned loader", "loader": "full loader"}
-    cols = {"compute_fp32_naive": "FP32", "compute_bf16_nhwc": "BF16 + NHWC", "compute_compiled": "+ compile"}
+    rows = {"baseline": "naive loader", "stage1b_prefetch": "tuned loader", "stage2b_shards": "full loader"}
+    # column key = what is appended to the row config ("" = the row alone, i.e. naive FP32 compute)
+    cols = {"": "FP32", "+stage4a_channels_last[compute]": "BF16 + NHWC",
+            "+stage4c_fused_opt[compute]": "+ compile"}
     grid = np.full((3, 3), np.nan)
     for i, r in enumerate(rows):
         for j, c in enumerate(cols):
-            sel = df[df["config"] == f"{r}+{c}"]["samples_per_s"]
+            sel = df[df["config"] == f"{r}{c}"]["samples_per_s"]
             if len(sel):
                 grid[i, j] = sel.median()
     fig, ax = plt.subplots(figsize=(5.6, 3.6))
@@ -376,22 +377,6 @@ def fig_variance() -> None:
     ax.set_ylabel("% from config median")
     ax.set_title("Repeat-to-repeat variation (5 interleaved repeats per config)", loc="left")
     save(fig, "final_variance")
-
-
-def fig_kernel_roofline(model: str) -> None:
-    """Measured roofline with the ncu-profiled kernels of baseline and final."""
-    from analysis.ncu import kernels
-    frames = []
-    for variant in ("baseline", "final"):
-        base = RESULTS / "profiles" / variant / model / "ncu"
-        runs = sorted(p for p in base.glob("*") if any(p.glob("ncu_raw*.csv"))) if base.exists() else []
-        if runs:
-            k = kernels(runs[-1])
-            frames.append(pd.DataFrame({"label": f"{variant} kernels", "ai": k["arithmetic_intensity"],
-                                        "tflops": k["achieved_tflops"]}).dropna())
-    if not frames:
-        raise FileNotFoundError(2, "no ncu runs", str(RESULTS / "profiles"))
-    fig_roofline(pd.concat(frames), name=f"final_roofline_{model}")
 
 
 def fig_time_to_accuracy(model: str) -> None:
@@ -464,7 +449,6 @@ GROUPS = {
     "data": [fig_padding, fig_supply_demand],
     "final": [_named(fig_waterfall, "resnet50"), _named(fig_waterfall, "bert"), fig_matrix,
               _named(fig_stall_before_after, "resnet50"), _named(fig_stall_before_after, "bert"), fig_variance,
-              _named(fig_kernel_roofline, "resnet50"), _named(fig_kernel_roofline, "bert"),
               _named(fig_time_to_accuracy, "resnet50"), _named(fig_time_to_accuracy, "bert"),
               fig_max_batch, fig_cpu_threads],
 }

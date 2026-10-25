@@ -1,7 +1,0 @@
-# D4 parallel I/O: pre-resized (short side 256) JPEGs in WebDataset tar shards, read
-# sequentially by workers in parallel (tools/build_shards.py builds them once).
-inherits = "r3_uint8_gpu.toml"
-
-[data]
-root = "food-101-256"
-source = "shards"

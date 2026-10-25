@@ -1,5 +1,0 @@
-# BC6 fused AdamW.
-inherits = "bc5_compile.toml"
-
-[compute]
-fused_optimizer = true

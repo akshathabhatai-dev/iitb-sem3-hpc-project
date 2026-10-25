@@ -1,3 +1,3 @@
-# FINAL variant: every optimisation. Provisional until evaluation fixes the worker count
-# (r1) and compile mode (c5 vs side variants) -- see docs/RUNBOOK.md 'Calibrate'.
-inherits = "c6_fused_opt.toml"
+# FINAL variant: every optimisation (= the last stage). Provisional until evaluation fixes the
+# worker count (stage1a) and compile mode (stage4b) -- see docs/RUNBOOK.md 'Calibrate'.
+inherits = "stage4c_fused_opt.toml"

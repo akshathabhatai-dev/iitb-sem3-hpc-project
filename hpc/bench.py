@@ -1,12 +1,12 @@
 """Suite runner: interleaved repeats, cooldown gate, resumable.
 
-    uv run python -m hpc.bench --suite step1_baseline
-    uv run python -m hpc.bench --suite step1_baseline --dry-run
+    uv run python -m hpc.bench --suite step2_data
+    uv run python -m hpc.bench --suite step2_data --dry-run
 
 A suite file (configs/suites/<name>.toml) lists configs and a repeat count.
 Configs are interleaved round-robin (A B C A B C ...) so slow thermal drift is
 spread evenly across configs. Each run is a fresh process (no allocator or
-compile-cache state carried between configs). (config, repeat) pairs already in
+compile-cache state carried between configs). (config hash, repeat) pairs already in
 results/raw/<suite>.csv are skipped, so an interrupted overnight run resumes.
 """
 
@@ -21,7 +21,7 @@ import tomllib
 import pandas as pd
 
 from hpc import RESULTS, ROOT
-from hpc.config import load
+from hpc.config import config_hash, load
 from hpc.telemetry import nvml_handle, read_gpu
 
 
@@ -35,12 +35,13 @@ def cooldown(max_temp: float, max_s: float) -> float:
 
 
 def done_pairs(suite: str) -> set[tuple[str, int]]:
-    """(config file, repeat) pairs already measured. Keyed by file: names repeat across models."""
+    """(config hash, repeat) pairs already measured. Keyed by settings, not file name, so renaming
+    or moving a config keeps its rows, while editing an unmeasured config's keys re-runs it."""
     path = RESULTS / "raw" / f"{suite}.csv"
     if not path.exists():
         return set()
-    df = pd.read_csv(path, usecols=["config_file", "repeat"])
-    return set(zip(df["config_file"], df["repeat"].astype(int)))
+    df = pd.read_csv(path, usecols=["config_hash", "repeat"])
+    return set(zip(df["config_hash"], df["repeat"].astype(int)))
 
 
 def main() -> None:
@@ -55,9 +56,9 @@ def main() -> None:
         suite = tomllib.load(f)
     repeats = args.repeats or suite.get("repeats", 3)
     configs = suite["configs"]
-    files = {c: load(c)["meta"]["file"] for c in configs}
+    hashes = {c: config_hash(load(c)) for c in configs}
     done = done_pairs(args.suite)
-    plan = [(r, c) for r in range(repeats) for c in configs if (files[c], r) not in done]
+    plan = [(r, c) for r in range(repeats) for c in configs if (hashes[c], r) not in done]
     print(f"suite {args.suite}: {len(configs)} configs x {repeats} repeats, "
           f"{len(plan)} runs to go ({len(done)} already done)")
     if args.dry_run:

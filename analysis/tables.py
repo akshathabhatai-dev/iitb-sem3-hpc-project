@@ -1,8 +1,9 @@
 """Summarise a benchmark suite: one row per config, median across repeats.
 
-    uv run python -m analysis.tables --suite step1_baseline [--baseline r0_naive]
+    uv run python -m analysis.tables --suite final --baseline resnet50/baseline bert/baseline
 
-Prints a markdown table and writes results/summary/<suite>.csv.
+Prints a markdown table and writes results/summary/<suite>.csv. With --baseline (one config per
+model), each row's speedup is relative to the baseline of its own model.
 """
 
 from __future__ import annotations
@@ -29,7 +30,7 @@ COLUMNS = {  # source column -> (header, format)
 }
 
 
-def summarize(suite: str, baseline: str | None = None) -> pd.DataFrame:
+def summarize(suite: str, baselines: list[str] | None = None) -> pd.DataFrame:
     df = pd.read_csv(RESULTS / "raw" / f"{suite}.csv")
     # identity = config file (names like s0_synthetic_gpu repeat across models)
     df["config"] = df["config_file"].str.replace("configs/", "", regex=False).str.replace(".toml", "", regex=False)
@@ -42,8 +43,11 @@ def summarize(suite: str, baseline: str | None = None) -> pd.DataFrame:
     out["run_cv"] = g["samples_per_s"].std() / g["samples_per_s"].mean()
     if "cpu_core_s_per_sample" in out:
         out["cpu_core_s_per_sample"] *= 1e3
-    if baseline and baseline in out.index:
-        out["speedup"] = out["samples_per_s"] / out.loc[baseline, "samples_per_s"]
+    # config names are "<model folder>/<stage>": a row is compared with the baseline of its own model
+    base = {b.split("/", 1)[0]: out.loc[b, "samples_per_s"] for b in baselines or [] if b in out.index}
+    if base:
+        out["speedup"] = [r / base[c.split("/", 1)[0]] if c.split("/", 1)[0] in base else float("nan")
+                          for c, r in zip(out.index, out["samples_per_s"])]
     (RESULTS / "summary").mkdir(parents=True, exist_ok=True)
     out.to_csv(RESULTS / "summary" / f"{suite}.csv")
     return out
@@ -57,7 +61,8 @@ def to_markdown(out: pd.DataFrame) -> str:
     for name, r in out.iterrows():
         cells = [name, f"{int(r['runs'])}"]
         cells += [COLUMNS[c][1].format(r[c]) if pd.notna(r[c]) else "—" for c in cols]
-        cells += [f"{r['speedup']:.2f}x" if c == "speedup" else f"{r[c]:.1%}" for c in extra]
+        cells += ["—" if pd.isna(r[c]) else f"{r['speedup']:.2f}x" if c == "speedup" else f"{r[c]:.1%}"
+                  for c in extra]
         lines.append("| " + " | ".join(cells) + " |")
     return "\n".join(lines)
 
@@ -65,7 +70,7 @@ def to_markdown(out: pd.DataFrame) -> str:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--suite", required=True)
-    ap.add_argument("--baseline", default=None)
+    ap.add_argument("--baseline", nargs="*", default=None, help="one config per model, e.g. resnet50/baseline")
     args = ap.parse_args()
     print(to_markdown(summarize(args.suite, args.baseline)))
 

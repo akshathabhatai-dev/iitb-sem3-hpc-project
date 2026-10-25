@@ -1,0 +1,9 @@
+# Stage 2a (Moving & storing data): tokenise the split once (batched fast tokenizer, cached Arrow)
+# and load with workers. Still padded to 128 (fixed shapes for stages 3-4). BERT has no separate
+# stage 1: loading text is cheap, so the workers come with this change.
+inherits = "baseline.toml"
+
+[data]
+source = "pretokenized"
+num_workers = 2
+persistent_workers = true

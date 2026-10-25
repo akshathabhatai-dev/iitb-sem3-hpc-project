@@ -1,8 +1,0 @@
-# D2 prefetching: pinned host memory, deeper worker prefetch, and a side CUDA stream
-# that copies batch i+1 while batch i computes (H2D/compute overlap, visible in nsys).
-inherits = "r1_workers.toml"
-
-[data]
-pin_memory = true
-prefetch_factor = 4
-prefetcher = "stream"
