@@ -55,8 +55,8 @@ Profiling additionally needs Nsight Systems/Compute and GPU performance counters
 | Convergence run | `uv run python -m hpc.train --config configs/resnet50/baseline.toml --mode converge --epochs 5` |
 | Max batch per precision | `uv run python -m tools.max_batch --config configs/resnet50/baseline.toml --precision fp32_ieee` |
 | Summarise a suite (speedup per model) | `uv run python -m analysis.tables --suite final --baseline resnet50/baseline bert/baseline` |
-| Profile a stage (by hand: Nsight Systems / Compute, RAMMap, py-spy) | [docs/GUIDE_resnet50.md](docs/GUIDE_resnet50.md) · [docs/GUIDE_bert.md](docs/GUIDE_bert.md) |
-| Cold-cache run (admin, RAMMap) | [docs/GUIDE_resnet50.md](docs/GUIDE_resnet50.md) §7b |
+| Profile a stage (Nsight Systems / Compute, py-spy), then read it in the GUI | `tools\capture.bat -Stage baseline -Tool nsys` (also `-Tool ncu`, `-Tool pyspy`, `-Model bert`); walkthroughs: [docs/GUIDE_resnet50.md](docs/GUIDE_resnet50.md) · [docs/GUIDE_bert.md](docs/GUIDE_bert.md) |
+| Cold-cache run (elevated window, RAMMap) | `tools\capture.bat -Stage baseline -Tool cold -RamMap "<path to RAMMap.exe>"` ([GUIDE_resnet50.md](docs/GUIDE_resnet50.md) §7b) |
 | Pipeline correctness checks (run before the Step 2 suite, RUNBOOK §3) | `uv run python -m tools.check_pipelines` |
 | Smoke-test every config | `uv run python -m tools.smoke_configs` |
 
@@ -71,7 +71,8 @@ numbers; every row records git SHA, config hash, versions, pre-flight state and 
 
 ```
 hpc/        harness: env (pre-flight, smoke tests), telemetry, timing, precision, models, data/, train, bench
-tools/      microbenchmarks, data preparation, checks; profile_run.py + venv_exec.py (what Nsight launches)
+tools/      microbenchmarks, data preparation, checks; capture.bat/.ps1 (profiling captures);
+            profile_run.py + venv_exec.py (what the profilers launch)
 configs/    <model>/: baseline, one TOML per proposal-stage change (inherits its parent), final;
             resnet50/step1/: the GPU-demand diagnostic; suites/: what runs together
 results/    raw/ CSVs (committed), machine/ ceilings + smoke results, profiles/ (large traces git-ignored)

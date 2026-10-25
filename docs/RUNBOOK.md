@@ -10,9 +10,9 @@ Scope: Project 1 (training optimisation) + Project 5 (data pipeline). Plans:
 [manual profiling](plan/2026-10-24-manual-profiling-guides.md).
 
 **Timing vs profiling.** This runbook produces the *timing*: the suites run every stage with repeats.
-*Profiling* (the evidence for why a stage is faster) is done by hand with Nsight Systems, Nsight Compute,
-RAMMap and py-spy, following [GUIDE_resnet50.md](GUIDE_resnet50.md) and [GUIDE_bert.md](GUIDE_bert.md).
-Each section below says which captures belong to it.
+*Profiling* (the evidence for why a stage is faster) uses Nsight Systems, Nsight Compute, RAMMap and py-spy:
+one `tools\capture.bat` command per capture, then the GUI, following [GUIDE_resnet50.md](GUIDE_resnet50.md) and
+[GUIDE_bert.md](GUIDE_bert.md). Each section below says which captures belong to it.
 
 **Conventions**
 - Run everything from the repo root in PowerShell. If `uv` is not on PATH yet, use
@@ -50,12 +50,12 @@ torch.profiler + HTA (`results/profiles/baseline/*/torch/`), padding stats (`res
 
 | # | What | Command | Time | Output |
 |---|---|---|---|---|
-| 1.1 | Baseline profile, ResNet-50 (nsys, ncu top-3, RAMMap standby screenshot, py-spy) | [GUIDE_resnet50.md](GUIDE_resnet50.md) §4, §5, §7a, §8 with `$STAGE = "baseline"` | ~20 min | `results/profiles/baseline/resnet50/<tool>/<stamp>/` |
-| 1.2 | Same for BERT (nsys, ncu top-3) | [GUIDE_bert.md](GUIDE_bert.md) §4, §5 with `$STAGE = "baseline"` | ~10 min | `results/profiles/baseline/bert/...` |
+| 1.1 | Baseline profile, ResNet-50 (nsys, ncu top-3, RAMMap standby screenshot, py-spy) | `tools\capture.bat -Stage baseline -Tool nsys`, then `-Tool ncu`, `-Tool pyspy`; [GUIDE_resnet50.md](GUIDE_resnet50.md) §4, §5, §7a, §8 | ~20 min | `results/profiles/baseline/resnet50/<tool>/<stamp>/` |
+| 1.2 | Same for BERT (nsys, ncu top-3) | `tools\capture.bat -Model bert -Stage baseline -Tool nsys`, then `-Tool ncu`; [GUIDE_bert.md](GUIDE_bert.md) §4, §5 | ~10 min | `results/profiles/baseline/bert/...` |
 | 1.3 | CPU multithreading: thread-scaling curve + Amdahl fit | `uv run python -m tools.mb_cpu_threads` | ~15 min | `results/raw/cpu_threads.csv`, `ceilings.json` |
 | 1.4 | Max batch per precision (memory efficiency) | see block below | ~15 min | `results/raw/max_batch.csv` |
 | 1.5 | Convergence references (unattended) | see block below | ~2 h | `results/raw/converge.csv` |
-| 1.6 | Cold-cache run (stall ladder S3), **elevated PowerShell** | [GUIDE_resnet50.md](GUIDE_resnet50.md) §7b (RAMMap empty standby list, then 3 bench repeats) | ~15 min | `results/raw/step1_cold.csv` |
+| 1.6 | Cold-cache run (stall ladder S3), **elevated window** | `tools\capture.bat -Stage baseline -Tool cold -RamMap "D:\Software\RAMMap\RAMMap.exe"` ([GUIDE_resnet50.md](GUIDE_resnet50.md) §7b) | ~15 min | `results/raw/step1_cold.csv` |
 
 ```powershell
 # 1.4 max batch (ResNet already has fp32_ieee; BERT already has fp32_ieee)
@@ -159,9 +159,9 @@ uv run python -m hpc.train --config configs/resnet50/final.toml --mode converge 
 # overnight, in this order (~3.3 h total)
 uv run python -m hpc.bench --suite final; uv run python -m hpc.bench --suite final_matrix
 ```
-Next day: the **"after" profiles** by hand, with `$STAGE = "final"`: the same nsys + ncu captures and
-screenshots as the baseline ([GUIDE_resnet50.md](GUIDE_resnet50.md) and [GUIDE_bert.md](GUIDE_bert.md), §4–§5;
-use ncu's *Add Baseline* for the before/after comparison). Then:
+Next day: the **"after" profiles**, `tools\capture.bat -Stage final -Tool nsys` / `-Tool ncu` (and `-Model bert`):
+the same captures and screenshots as the baseline ([GUIDE_resnet50.md](GUIDE_resnet50.md) and
+[GUIDE_bert.md](GUIDE_bert.md), §4–§5; use ncu's *Add Baseline* for the before/after comparison). Then:
 ```powershell
 uv run python -m hpc.train --config configs/resnet50/final.toml --mode converge --epochs 5 --seed 1
 uv run python -m hpc.train --config configs/bert/final.toml --mode converge --epochs 3 --seed 0
@@ -176,10 +176,10 @@ within ±1 pp of the baseline reference, `results/notes/final.md` written → co
 
 ## 6. Profile any stage, any time
 
-Follow [GUIDE_resnet50.md](GUIDE_resnet50.md) or [GUIDE_bert.md](GUIDE_bert.md) §3–§5 with `$STAGE` set
-to any config in `configs/<model>/`. Every capture gets its own time-stamped folder
-(`results/profiles/<stage>/<model>/<tool>/<stamp>/`), so repeat as often as needed. For an extra timed run of
-one stage outside a suite:
+`tools\capture.bat [-Model bert] -Stage <any config in configs/<model>/> -Tool nsys|ncu|pyspy|recompiles`, then the
+GUI steps of [GUIDE_resnet50.md](GUIDE_resnet50.md) or [GUIDE_bert.md](GUIDE_bert.md) §4–§5. Every capture gets its
+own time-stamped folder (`results/profiles/<stage>/<model>/<tool>/<stamp>/`) with `notes.md`, so repeat as often as
+needed. `-DryRun` shows the commands without running them. For an extra timed run of one stage outside a suite:
 `uv run python -m hpc.train --config configs/resnet50/final.toml --mode bench --suite variants --repeat 0`.
 
 ## 7. Switching scope
@@ -206,8 +206,9 @@ one stage outside a suite:
 |---|---|
 | `Pre-flight failed: not on AC power` / power mode | Plug in; Power mode = Best performance (§0). |
 | ncu prints the `ERR_NVGPUCTRPERM` fix | NVIDIA Control Panel as admin → Developer → Manage GPU Performance Counters → all users. |
-| nsys/ncu: empty report, "No reports were generated", or `No module named 'torch'` | The profiled app must be started as `$PY tools/venv_exec.py -m tools.profile_run …` (the venv `python.exe` is a launcher, and Nsight drops its environment variable). Reproduce without the profiler: `& (uv run python -c "import psutil; print(psutil.Process().exe())") tools/venv_exec.py -m tools.profile_run --config <cfg> --steps 3 --warmup-s 10`. |
-| ncu: `No kernels were profiled` | The `-k regex:` matched nothing (cuDNN autotuning or Triton changed the exact name). ncu prints the kernel names it saw: pick a shorter stem from that list (guide §5). |
+| `tools\capture.bat`: `ERROR: no report was written` | Pre-flight failed (see the row above) or the training crashed. Reproduce without a profiler: `uv run python -m tools.profile_run --config <cfg> --steps 3 --warmup-s 10`. |
+| `tools\capture.bat -Tool ncu`: `WARNING: no report for '<stem>'` | The stem matched nothing (cuDNN autotuning or Triton changed the exact name). ncu prints the kernel names it saw: pick a shorter stem from that list (guide §5). |
+| `running scripts is disabled on this system` | Run `tools\capture.bat`, not `tools\capture.ps1`. |
 | `ImportError … pyarrow … An Application Control policy has blocked this file` (all BERT runs) or `InductorError: … DLL load failed while importing cuda_utils` (every `torch.compile` stage, both models) | Smart App Control blocks unsigned DLLs: pyarrow's, and the launcher Triton builds at run time. Only turning Smart App Control off fixes both; details in [GUIDE_bert.md](GUIDE_bert.md) §8. |
 | `torch.compile` errors after a driver/PyTorch change | Delete `%USERPROFILE%\.cache\hpc-train-opt\` (Inductor + Triton caches) and rerun. |
 | CUDA out of memory | Batch sizes are fixed (ResNet 64, BERT 32) and fit; close other GPU apps (`nvidia-smi`). |
