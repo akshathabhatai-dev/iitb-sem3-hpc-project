@@ -15,7 +15,7 @@ None of these produce data. Anything run with `--force` is never data: never put
 | Override one key | `--set compute.compile=reduce-overhead data.num_workers=4` (`section.key=value`, value parsed as JSON else string) | |
 | Smoke gate, some configs | `uv run python -m tools.smoke_configs --only <substring> --skip-converge` (`--keep` keeps outputs, `--timeout` s, default 900) | `results/notes/smoke_summary.md`, failure logs in `results/raw/smoke_failures/<name>.log` |
 | Smoke gate, everything (~45-60 min) | `uv run python -m tools.smoke_configs` | same; includes a 20-step converge smoke of baseline/final per model |
-| What a suite would run | `uv run python -m hpc.bench --suite <name> --dry-run` | list of `r<repeat> <config>` still to run |
+| What a suite would run | `uv run python -m hpc.bench --suite <name> --dry-run` (add `--only <substr>` for one stage) | list of `r<repeat> <config>` still to run |
 | Converge smoke | `uv run python -m hpc.train --config <cfg> --mode converge --epochs 1 --max-steps 20 --eval-limit 256 --force` | `results/raw/converge_smoke.csv` |
 | Pipeline correctness (no args) | `uv run python -m tools.check_pipelines` | exit 0 required; sample grids in `results/figures/checks/` |
 | Environment | `uv run python -m hpc.env --check` (smoke tests), `--preflight` (gate verdict), `--fingerprint`, `--record-reference` | `results/machine/smoke.json`; reference in `results/machine/reference.json` |

@@ -42,18 +42,22 @@ Contents: [1 Once per machine](#1-once-per-machine) · [2 Every session, and the
    You want `"preflight_failures": ""`. `pre_power_w: NaN` and `pre_reasons: 36` at idle are normal: the power sensor
    misreads at idle, and the power-cap/thermal flags are set even when idle.
 
-**Per stage**, in the order of [§6](#6-what-to-capture-for-each-stage), and only after the stage's suite has run
-(timing first; it also fills the compile cache for stages 4b–final):
+**Per stage**, in the order of [§6](#6-what-to-capture-for-each-stage) (each stage right after the one it inherits):
 
 | Step | Do | Details |
 |---|---|---|
-| 1 | `tools\capture.bat -Stage <stage> -Tool nsys` | [§4](#4-nsight-systems--the-timeline) steps 1–2 |
-| 2 | Compare the printed numbers with the stage's row in §6 | §4 step 2 |
-| 3 | Nsight Systems GUI: expand the rows, take 3 screenshots, write `saw:` in `notes.md` | §4 steps 3–6 |
-| 4 | If §6 lists ncu: `tools\capture.bat -Stage <stage> -Tool ncu` (lists the kernels), then again with `-Kernels …` | [§5](#5-nsight-compute--one-kernel-in-depth) steps 1–2 |
-| 5 | Nsight Compute GUI: read the sections, screenshots, `saw:` | §5 steps 3–7 |
-| 6 | Baseline only: RAMMap screenshot and py-spy | [§7a](#7-rammap--what-sits-in-ram-and-cold-cache-runs), [§8](#8-py-spy--where-the-loaders-cpu-time-goes) |
-| 7 | Commit the capture folder (`raw\` is git-ignored automatically) | `git add results/profiles` |
+| 1 | **Time it**: `uv run python -m hpc.bench --suite stages --only resnet50/<stage>` (5 runs, ~10 min). It also fills the compile cache for stages 4b–final | [RUNBOOK §3](RUNBOOK.md#3-the-stages-suite-every-stage-one-at-a-time--10-min-per-stage-354-h-for-all-21) |
+| 2 | **What did it buy?** `uv run python -m analysis.tables --stage resnet50/<stage>`: its `step x` over the stage before it, and whether that is beyond run-to-run noise. Compare with the stage's "suite should show" in §6 | §4 step 2 |
+| 3 | `tools\capture.bat -Stage <stage> -Tool nsys` | [§4](#4-nsight-systems--the-timeline) step 1 |
+| 4 | Read `notes.md` top-down: **Before -> after** (that speedup, then the profile next to the previous stage's: what changed and why), then the stage's numbers | §4 step 2 |
+| 5 | Nsight Systems GUI: expand the rows, take 3 screenshots, write `saw:` in `notes.md` | §4 steps 3–6 |
+| 6 | If §6 lists ncu: `tools\capture.bat -Stage <stage> -Tool ncu` (lists the kernels), then again with `-Kernels …` | [§5](#5-nsight-compute--one-kernel-in-depth) steps 1–2 |
+| 7 | Nsight Compute GUI: read the sections, screenshots, `saw:`; **Add Baseline** with the previous stage's report | §5 steps 3–7 |
+| 8 | Baseline only: RAMMap screenshot and py-spy | [§7a](#7-rammap--what-sits-in-ram-and-cold-cache-runs), [§8](#8-py-spy--where-the-loaders-cpu-time-goes) |
+| 9 | Commit the capture folder (`raw\` is git-ignored automatically) and `results/raw/stages.csv` | `git add results` |
+
+You can also time all stages at once overnight (`uv run python -m hpc.bench --suite stages`) and then profile them one
+by one: steps 2–9 per stage.
 
 ## 3. The capture script
 
@@ -68,12 +72,14 @@ directly; it also means the commands are the same in cmd and in PowerShell.
 | `tools\capture.bat -Stage baseline -Tool pyspy` | py-spy flamegraph of a running training (§8) |
 | `tools\capture.bat -Stage baseline -Tool cold -RamMap "D:\Software\RAMMap\RAMMap.exe"` | cold-cache **benchmark**, elevated window only (§7b) |
 | `tools\capture.bat -Tool summary -Path <capture folder>` | prints the numbers of an existing nsys or ncu capture again |
+| `tools\capture.bat -Stage stage1a_workers -Tool compare` | prints "Before -> after" for the stage's latest nsys capture: its speedup from the suite, and its profile next to the nearest earlier stage with an nsys capture (no profiling) |
+| `tools\capture.bat -Stage final -Tool compare -Against baseline` | the same against a stage of your choice: here, the whole ladder |
 | add `-DryRun` | prints every command it would run, runs nothing |
 
 Options: `-Model bert`; `-Steps N` (default 20 for nsys, 3 for ncu); `-WarmupS N` (default 45 for nsys, 20 for ncu, 60 is
 better for the compile stages); `-Seconds N` (py-spy length); `-RamMap "<path to RAMMap.exe>"` (cold runs; default
 `D:\Software\RAMMap\RAMMap.exe`, this laptop's copy; quote paths that contain spaces); `-Repeats N` and `-Suite <name>`
-(cold runs; defaults 3 and `step1_cold` / `step2_cold`); `-NoWarmCache`; `-Force` (skips pre-flight: dev only, the capture
+(cold runs; defaults 3 and `step1_cold` / `step2_cold`); `-Against <stage>` (compare: the stage to compare with); `-NoWarmCache`; `-Force` (skips pre-flight: dev only, the capture
 is then marked "not evidence"). All of them are listed at the top of `tools\capture.ps1`.
 
 **What one capture creates:** a new folder `results\profiles\<stage>\resnet50\<tool>\<yyyyMMdd-HHmm>\`:
@@ -82,7 +88,7 @@ is then marked "not evidence"). All of them are listed at the top of `tools\capt
 |---|---|
 | `raw\` with the reports (`.nsys-rep`, `.ncu-repz`) | **no** (git-ignored; large) |
 | `nsys_*.csv`, `analyze_*.csv`, `ncu_details_*.csv`: the exported numbers | yes |
-| `notes.md`: commit, cache state, exact command, the numbers, top kernels, screenshot checklist, a `saw:` line for you | yes |
+| `notes.md`: commit, cache state, exact command, **Before -> after** (nsys), the numbers, top kernels, screenshot checklist, a `saw:` line for you | yes |
 | your `*.png` screenshots | yes |
 
 **Before every capture, the script:**
@@ -117,7 +123,8 @@ What the terminal shows, in order:
    after the 20 steps, `Capture range ended in the application.`
 4. A progress bar and `Generated: …\raw\nsys.nsys-rep`.
 5. Eleven `… PROCESSED` lines: the 7 `nsys stats` reports and the 4 `nsys analyze` rules.
-6. The numbers block, the top-5 kernels, `wrote …\notes.md`, and `Next: open …`.
+6. The numbers block, the top-5 kernels, the **Before -> after** block (next step), `wrote …\notes.md`, and
+   `Next: open …`.
 
 Harmless messages:
 - *CPU context switches trace / CPU sampling requires administrative privileges, disabling*;
@@ -143,10 +150,29 @@ nsys analyze --format csv --rule cuda_api_sync,cuda_memcpy_async,gpu_gaps:gap=10
 of 100 ms or more, and overall GPU utilisation (`threshold=101` makes it report the whole capture).
 </details>
 
-### Step 2: check the numbers
+### Step 2: check the speedup, then the numbers
 
-Compare the printed block, also in `notes.md`, with the stage's row in [§6](#6-what-to-capture-for-each-stage). Each line
-comes from one exported file:
+**First the speedup.** `notes.md` opens with **Before -> after**, in two parts.
+
+1. **Speedup (stages suite).** This stage's median samples/s over its 5 suite runs, the previous stage's (the one its
+   toml `inherits`, or the nearest one measured), the **`step x`** between them, and whether that is beyond run-to-run
+   noise. This is the number that goes into the report: what this one change bought. If it says "not measured yet",
+   time the stage first ([§2](#2-every-session-and-the-order-per-stage) step 1), then re-print with
+   `tools\capture.bat -Stage <stage> -Tool compare`.
+2. **Profile next to the previous stage.** A table of `metric | previous | this | change`: shares change in percentage
+   points (pp), counts and times as a ratio (`x 0.50` = halved). The previous stage is the nearest earlier stage with an
+   nsys capture, so for `final` it is stage 4b. Pass `-Against <stage>` to `-Tool compare` to pick another one.
+   This part **explains** the speedup. For stage 1a, expect the load share to drop by tens of pp and the GPU idle gaps
+   to disappear. It is never a speed: the profiler adds ~10 % at the baseline (873–887 ms per step profiled vs 796 ms
+   in the suite), and its overhead shrinks as the kernel count drops, so ratios of profiled times would overstate the
+   later stages.
+
+Check that the two agree: a clear `step x` should come with a profile change that explains it, and the expected
+direction is in [§6](#6-what-to-capture-for-each-stage)'s "Suite should show" column. A speedup with no matching
+profile change, or the reverse, is worth a sentence in `notes.md`.
+
+**Then the numbers.** Compare the printed block, also in `notes.md`, with the stage's row in
+[§6](#6-what-to-capture-for-each-stage). Each line comes from one exported file:
 
 | Printed line | Meaning | From |
 |---|---|---|
@@ -312,23 +338,25 @@ Replace `saw: TODO` in the ncu `notes.md`.
 
 Each stage changes one thing (the header comment of its config file says what). Profile the stages in order and compare
 each capture with the previous stage's. "nsys" means `tools\capture.bat -Stage <stage> -Tool nsys`, "ncu ×3" the two ncu
-steps of §5.
+steps of §5. **Suite should show** is the *expected* effect on the timing (from what the change does and the baseline
+profile): hold the measured `step x` (§2 step 2) against it, and say in `notes.md` when they disagree.
 
-| Stage | Capture | Look at | Should show | Record in notes.md |
-|---|---|---|---|---|
-| `baseline` | nsys, ncu ×3, RAMMap [§7a](#7-rammap--what-sits-in-ram-and-cold-cache-runs), py-spy [§8](#8-py-spy--where-the-loaders-cpu-time-goes) | two-step zoom: main-thread `load` against the CUDA HW row; CUDA API row; memcpy row | the GPU is idle while `load` decodes JPEGs on the main thread (suite: 27 % of the step); 3 `cudaStreamSynchronize` per step (`loss.item()` + pageable copies); pageable H2D 38.5 MB/step; FP32 kernels, tensor pipe 0 % | load share, GPU busy %, kernels/step, syncs/step, H2D MB/step, top-3 kernels + Time % |
-| `stage1a_workers` | nsys | two-step zoom | `load` shrinks to a short wait for a batch the workers already decoded; the GPU gaps shrink | load share, GPU busy % |
-| `stage1b_prefetch` | nsys | CUDA HW memcpy row against the kernel row; GPU Metrics *Async Copy Engine Active* against *SMs Active* | the H2D copy of the next batch runs on a second stream **while** the current step's kernels run (overlap); pinned source memory; syncs/step should drop to the one from `loss.item()` | overlap screenshot; syncs/step |
-| `stage2a_uint8_gpu` | nsys | the H2D line; kernel summary | H2D MB/step ÷ 4 (38.5 → 9.6); a small cast + normalise kernel appears on the GPU | H2D MB/step |
-| `stage2b_shards` | RAMMap cold runs [§7b](#7-rammap--what-sits-in-ram-and-cold-cache-runs) (nsys optional) | — | per-file JPEGs vs pre-resized shards read from a cold NVMe. This is a timing result, not a profile | cold vs warm img/s (from `analysis.tables`) |
-| `stage3a_nosync` | nsys | CUDA API row; zoom out to all 20 steps | the per-step `cudaStreamSynchronize` is gone; the CPU launches the next step while the GPU is still busy; no gaps in CUDA HW | syncs/step, GPU busy % |
-| `stage3b_tf32` | ncu ×3 (kernel names from its nsys run or the 3a one) | Compute Workload Analysis → Pipe Utilization | convolution/GEMM kernels switch to tensor-core variants; Tensor (All) > 0 | tensor %, FMA %, AI + FLOP/s of the top kernel |
-| `stage3c_bf16` | nsys, ncu ×3 | kernel summary; GPU Metrics *Tensor Active* | BF16 kernels; new autocast cast kernels. The time share of convolutions vs element-wise + cast kernels is the input for "why ~1.8× and not 2×" | time share: top conv kernels vs element-wise + cast; tensor pipe % |
-| `stage4a_channels_last` | nsys | kernel summary, search `nchwToNhwc` / `nhwcToNchw` | the NCHW↔NHWC transpose kernels around the tensor-core convolutions disappear | transpose-kernel time, 3c vs 4a |
-| `stage4b_compile` | nsys (`-WarmupS 120` if the suite hasn't run) | kernel summary; two-step zoom | `triton_` fused kernels replace many small element-wise kernels; kernels/step drops; fewer launch gaps | kernels/step (3c → 4a → 4b) |
-| `final` (= `stage4c_fused_opt`) | nsys, ncu ×3 | GPU-projected `opt` range | the optimizer's many launches collapse into a few fused kernels. This is also the **"after" set**: the same screenshots as the baseline | `opt` GPU time, kernels/step; ncu *Add Baseline* against the baseline |
+| Stage | Suite should show (expected; check against `step x`) | Capture | Look at | Profile should show | Record in notes.md |
+|---|---|---|---|---|---|
+| `baseline` | the reference: ~80 img/s, data-wait ~27 % (Step 1). Drift check: the new baseline should agree within ~2–3 % (RUNBOOK §3) | nsys, ncu ×3, RAMMap [§7a](#7-rammap--what-sits-in-ram-and-cold-cache-runs), py-spy [§8](#8-py-spy--where-the-loaders-cpu-time-goes) | two-step zoom: main-thread `load` against the CUDA HW row; CUDA API row; memcpy row | the GPU is idle while `load` decodes JPEGs on the main thread (suite: 27 % of the step); 3 `cudaStreamSynchronize` per step (`loss.item()` + pageable copies); pageable H2D 38.5 MB/step; FP32 kernels, tensor pipe 0 % | load share, GPU busy %, kernels/step, syncs/step, H2D MB/step, top-3 kernels + Time % |
+| `stage1a_workers` | clearly faster: data-wait drops as decoding moves into worker processes | nsys | two-step zoom | `load` shrinks to a short wait for a batch the workers already decoded; the GPU gaps shrink | `step x`; load share, GPU busy % |
+| `stage1b_prefetch` | a small gain at most: data-wait → ~0, the copy hidden behind compute. "Within noise" is plausible if 1a already hid the loading | nsys | CUDA HW memcpy row against the kernel row; GPU Metrics *Async Copy Engine Active* against *SMs Active* | the H2D copy of the next batch runs on a second stream **while** the current step's kernels run (overlap); pinned source memory; syncs/step should drop to the one from `loss.item()` | `step x`; overlap screenshot; syncs/step |
+| `stage2a_uint8_gpu` | samples/s about the same or slightly up; `cpu_core_s_per_sample` and `h2d_ms_mean` down (4× fewer bytes, normalising moves to the GPU) | nsys | the H2D line; kernel summary | H2D MB/step ÷ 4 (38.5 → 9.6); a small cast + normalise kernel appears on the GPU | `step x`; H2D MB/step |
+| `stage2b_shards` | warm cache: about the same samples/s with less CPU per image; cold cache: much faster (§7b) | RAMMap cold runs [§7b](#7-rammap--what-sits-in-ram-and-cold-cache-runs) (nsys optional) | — | per-file JPEGs vs pre-resized shards read from a cold NVMe. This is a timing result, not a profile | `step x` (warm); cold vs warm img/s (from `analysis.tables`) |
+| `stage3a_nosync` | a small gain: the GPU no longer waits for the CPU at every step end | nsys | CUDA API row; zoom out to all 20 steps | the per-step `cudaStreamSynchronize` is gone; the CPU launches the next step while the GPU is still busy; no gaps in CUDA HW | `step x`; syncs/step, GPU busy % |
+| `stage3b_tf32` | faster: `fwd_ms_mean` / `bwd_ms_mean` down (TF32 tensor cores for convolutions and GEMMs) | ncu ×3 (kernel names from its nsys run or the 3a one) | Compute Workload Analysis → Pipe Utilization | convolution/GEMM kernels switch to tensor-core variants; Tensor (All) > 0 | `step x`; tensor %, FMA %, AI + FLOP/s of the top kernel |
+| `stage3c_bf16` | the largest compute gain, but well below 2×: only ~60 % of the baseline GPU time is convolutions/GEMMs; BatchNorm and element-wise kernels stay memory-bound | nsys, ncu ×3 | kernel summary; GPU Metrics *Tensor Active* | BF16 kernels; new autocast cast kernels. The time share of convolutions vs element-wise + cast kernels is the input for "why ~1.8× and not 2×" | `step x`; time share: top conv kernels vs element-wise + cast; tensor pipe % |
+| `stage4a_channels_last` | faster: `fwd_ms_mean` / `bwd_ms_mean` down (no layout transposes) | nsys | kernel summary, search `nchwToNhwc` / `nhwcToNchw` | the NCHW↔NHWC transpose kernels around the tensor-core convolutions disappear | `step x`; transpose-kernel time, 3c vs 4a |
+| `stage4b_compile` | faster steps; `first_step_s` much longer (the compile, excluded from the timed window) | nsys (`-WarmupS 120` if the suite hasn't run) | kernel summary; two-step zoom | `triton_` fused kernels replace many small element-wise kernels; kernels/step drops; fewer launch gaps | `step x`; kernels/step (3c → 4a → 4b) |
+| `final` (= `stage4c_fused_opt`) | a small gain: `opt_ms_mean` down | nsys, ncu ×3 | GPU-projected `opt` range | the optimizer's many launches collapse into a few fused kernels. This is also the **"after" set**: the same screenshots as the baseline | `step x`; `opt` GPU time, kernels/step; ncu *Add Baseline* against the baseline; `-Tool compare -Against baseline` for the whole ladder |
 
-`final.toml` has exactly the settings of `stage4c_fused_opt.toml`: profile it once, as `-Stage final`.
+`final.toml` has exactly the settings of `stage4c_fused_opt.toml`: the suite times it as `stage4c_fused_opt`; profile it
+once, as `-Stage final` (its Before -> after uses the `stage4c_fused_opt` runs).
 
 ## 7. RAMMap — what sits in RAM, and cold-cache runs
 
@@ -355,7 +383,7 @@ read is really a RAM read. RAMMap shows this, and it empties the cache for cold 
    `analysis.tables --suite step1_cold`. Takes ~15 min. A wrong path stops it at once with `RAMMap not found at …`.
 3. Optional, the shards: `tools\capture.bat -Stage stage2b_shards -Tool cold -RamMap "D:\Software\RAMMap\RAMMap.exe"`,
    which writes `results\raw\step2_cold.csv`.
-4. Compare with the warm rows: `uv run python -m analysis.tables --suite step2_data`.
+4. Compare with the warm rows: `uv run python -m analysis.tables` (suite `stages`).
 
 Run each cold suite once: running it again adds a second set of repeats 0–2.
 
@@ -420,7 +448,7 @@ the Python code. What stays:
 | `tools/profile.py --tool torch`, `profile_run.py --torch-profiler`, HTA | Perfetto trace, top kernel/op tables, GPU idle %, share of idle that is host-wait | Nsight Systems: gaps in CUDA HW = GPU idle; the main-thread `load` range above them = host wait; the `gpu_gaps` and `gpu_time_util` rules; *CUDA GPU Kernel Summary* = top kernels. The committed baseline torch/HTA results in `results/profiles/baseline/` stay as data |
 | `tools/profile.py --tool bench` | N timed runs of one config → `results/raw/variants.csv` | not a profiler: the suites contain every stage; for an ad-hoc run, `uv run python -m hpc.train --config <cfg> --mode bench --suite <name> --repeat <r>` |
 | `tools/profile.py --tool pyspy` | py-spy flamegraph, launched under py-spy (start-up included) | `tools\capture.bat -Tool pyspy`: py-spy **attached** to a running training (steady state only, [§8](#8-py-spy--where-the-loaders-cpu-time-goes)) |
-| `analysis/compare.py` | baseline vs final: bench medians + "profile facts" (HTA idle %, top-3 nsys kernels, kernels launched) | bench half: `uv run python -m analysis.tables --suite final --baseline resnet50/baseline bert/baseline` (each model against its own baseline); profile facts: the numbers in each capture's `notes.md` |
+| `analysis/compare.py` | baseline vs final: bench medians + "profile facts" (HTA idle %, top-3 nsys kernels, kernels launched) | bench half: `uv run python -m analysis.tables` (suite `stages`: `step x` per change and `vs baseline`, each model against its own baseline); profile facts: the numbers in each capture's `notes.md` |
 | `analysis/ncu.py` | from the ncu raw export: tensor + SIMT FLOPs, DRAM bytes, arithmetic intensity, achieved TFLOPS, tensor pipe %, SM/DRAM speed-of-light % | Nsight Compute Details page: Speed Of Light, Roofline charts (hover a point), Compute Workload Analysis; the script's per-kernel table |
 | `analysis/plots.py` `fig_kernel_roofline` | baseline and final kernels on the measured roofline | Nsight Compute roofline with *Add Baseline* (screenshot); measured ceilings in `results/figures/machine_roofline.png` |
 | `tools/cold_cache_run.ps1` | elevated: empty the standby list, then one cold bench repeat, ×3 | `tools\capture.bat -Tool cold -RamMap <path>` ([§7b](#7-rammap--what-sits-in-ram-and-cold-cache-runs)) |

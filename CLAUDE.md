@@ -47,7 +47,9 @@ optimisation is a config file whose diff from its parent *is* the optimisation. 
   trains with an LR schedule and writes to `results/raw/converge.csv`. `--set section.key=value` overrides keys.
 - `hpc/bench.py`: runs a suite (`configs/suites/<name>.toml`: `configs`, `repeats`, `warm_cache`, cooldown
   settings, `extra_args`) round-robin across configs, one fresh `hpc.train` subprocess per run, with a GPU
-  cooldown gate between runs.
+  cooldown gate between runs. `--only <substr>` keeps matching configs (how `stages` is timed one stage at a time).
+  `analysis/tables.py` turns a suite into per-config medians, `step x` (vs the nearest ancestor in the suite, via
+  `hpc.config.ancestors`) and `vs baseline`.
 - `hpc/data/`: `make_source(cfg, split)` returns `(cpu_iterator, to_device)` and dispatches on `run.model` to
   `vision.py` (per-file JPEG / WebDataset shards / replay; `ToDevice` handles the uint8-on-GPU transfer and
   normalisation; `StreamPrefetcher`) or `text.py` (on-the-fly vs pretokenized, `PadCollate`, `LengthBucketSampler`).
@@ -70,3 +72,4 @@ optimisation is a config file whose diff from its parent *is* the optimisation. 
 - Profiling by hand, suites only for timing (supersedes the scripted profiling in the plans above): [docs/plan/2026-10-24-manual-profiling-guides.md](docs/plan/2026-10-24-manual-profiling-guides.md)
 - `hpc/` audit, unreached code paths removed: [docs/plan/2026-10-24-hpc-dead-code.md](docs/plan/2026-10-24-hpc-dead-code.md)
 - One capture script instead of pasted snippets, step-by-step guide walkthroughs: [docs/plan/2026-10-25-capture-script.md](docs/plan/2026-10-25-capture-script.md)
+- One `stages` suite (every stage × 5 runs, timed stage by stage with `hpc.bench --only`) replaces step2_data / step3_compute / final; each change's speedup over the stage it inherits (`analysis.tables --stage`) and a profile Before -> after in every nsys notes.md: [docs/plan/2026-11-10-stages-suite-speedup.md](docs/plan/2026-11-10-stages-suite-speedup.md)

@@ -2,9 +2,9 @@
 
     uv run python -m tools.query_results --list                          # results/raw/*.csv with row counts
     uv run python -m tools.query_results --suite step1_replay
-    uv run python -m tools.query_results --suite final --config resnet50/ --summary
-    uv run python -m tools.query_results --suite step2_data --cols samples_per_s h2d_ms_mean fwd_ms_mean
-    uv run python -m tools.query_results --suite step2_data --list-cols clock
+    uv run python -m tools.query_results --suite stages --config resnet50/ --summary
+    uv run python -m tools.query_results --suite stages --cols samples_per_s h2d_ms_mean fwd_ms_mean
+    uv run python -m tools.query_results --suite stages --list-cols clock
 
 Configs are identified by config_file (as in analysis.tables: "resnet50/baseline", compositions
 "resnet50/baseline + resnet50/stage4a_channels_last[compute]"), because names like s0_synthetic_gpu

@@ -62,6 +62,30 @@ def load(path: str | Path) -> dict:
     return cfg
 
 
+def ancestors(name: str) -> list[str]:
+    """The stages a config inherits from, nearest first: "resnet50/stage1b_prefetch" ->
+    ["resnet50/stage1a_workers", "resnet50/baseline"]. Names are paths under configs/ without .toml.
+
+    Used to compare each stage with the one before it. Follows the last entry of a list-valued
+    `inherits`. Compositions ("a + b") and missing files (the removed Step-1 configs) give [].
+    """
+    if "+" in name:
+        return []
+    configs = ROOT / "configs"
+    out: list[str] = []
+    path = configs / f"{name}.toml"
+    while path.exists() and len(out) < 50:
+        with open(path, "rb") as f:
+            parent = tomllib.load(f).get("inherits")
+        if isinstance(parent, list):
+            parent = parent[-1] if parent else None
+        if not parent:
+            break
+        path = (path.parent / parent).resolve()
+        out.append(path.relative_to(configs.resolve()).with_suffix("").as_posix())
+    return out
+
+
 def config_hash(cfg: dict) -> str:
     body = {k: v for k, v in cfg.items() if k != "meta"}
     return hashlib.sha1(json.dumps(body, sort_keys=True).encode()).hexdigest()[:10]

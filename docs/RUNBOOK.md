@@ -7,9 +7,11 @@ measurement half of the project: run it top to bottom. Every item gives the **co
 Scope: Project 1 (training optimisation) + Project 5 (data pipeline). Plans:
 [study plan](plan/2026-10-18-project1-training-optimisation.md) ·
 [coding-first plan](plan/2026-10-19-coding-first-variants.md) ·
-[manual profiling](plan/2026-10-24-manual-profiling-guides.md).
+[manual profiling](plan/2026-10-24-manual-profiling-guides.md) ·
+[one stages suite, speedup per change](plan/2026-11-10-stages-suite-speedup.md).
 
-**Timing vs profiling.** This runbook produces the *timing*: the suites run every stage with repeats.
+**Timing vs profiling.** This runbook produces the *timing*: the `stages` suite runs every stage 5 times, and
+`analysis.tables` turns that into each change's speedup.
 *Profiling* (the evidence for why a stage is faster) uses Nsight Systems, Nsight Compute, RAMMap and py-spy:
 one `tools\capture.bat` command per capture, then the GUI, following [GUIDE_resnet50.md](GUIDE_resnet50.md) and
 [GUIDE_bert.md](GUIDE_bert.md). Each section below says which captures belong to it.
@@ -81,9 +83,11 @@ git add results docs; git commit -m "Step 1 baseline measured"; git tag v0-basel
 
 ---
 
-## 2. Calibrate (before measuring Steps 2–3) — ~40 min
+## 2. Calibrate (before timing stage 1a and stage 4b in §3) — ~40 min
 
-These two choices fix stages that have not been measured yet, so editing them is allowed.
+These two choices fix stages that have not been measured yet, so editing them is allowed. Do 2.1 before
+timing `stage1a_workers` and 2.2 before `stage4b_compile`: every later stage inherits them, so changing one afterwards
+changes the config hash of every stage below it, and the suite re-runs them all.
 
 **2.1 DataLoader workers (sets `stage1a_workers`).** Supply curves for three pipelines:
 ```powershell
@@ -107,7 +111,15 @@ Record the decision in the notes. Then commit.
 
 ---
 
-## 3. Step 2 — data pipeline, proposal stages 1–2 (Project 5) — ~35 min unattended
+## 3. The stages suite: every stage, one at a time — ~10 min per stage (~3.5–4 h for all 21)
+
+`configs/suites/stages.toml` holds every stage of both models in ladder order (ResNet baseline, 1a, 1b, 2a, 2b, 3a,
+3b, 3c, 4a, 4b, 4c; BERT baseline, 2a, 3a, 3b, 3c, 4a, 4b, 4c, 5a, 5b). Each stage runs **5 times**, each a fresh
+process that warms up to steady clocks and then times a 60 s window of ≥ 100 steps. A stage's speed is the median of
+its 5 runs.
+- **What one change bought** = its median ÷ the median of the stage its toml `inherits` (the "before"): `step x`.
+- **Where it stands overall** = ÷ its model's baseline: `vs baseline`.
+- The speed always comes from these runs, never from a profiled run (the profiler's overhead differs per stage).
 
 First prove the optimised pipelines feed the model the same data (seconds, no benchmarking). It checks GPU
 vs CPU normalisation, the shard and file splits, BERT padding/bucket token ids, and writes sample grids to
@@ -117,60 +129,76 @@ Check 4 (BERT) loads SST-2 through pyarrow, so it fails while Smart App Control 
 ```powershell
 uv run python -m tools.check_pipelines
 ```
-Then the suite:
-```powershell
-uv run python -m hpc.bench --suite step2_data
-uv run python -m analysis.tables --suite step2_data --baseline resnet50/baseline bert/baseline
-uv run python -m analysis.plots data
-```
-Profiles for these stages (after the suite): [GUIDE_resnet50.md](GUIDE_resnet50.md) §6 rows `stage1a_workers` to
-`stage2b_shards` (nsys; the 1b timeline showing H2D overlapping compute is the key evidence) and
-[GUIDE_bert.md](GUIDE_bert.md) §6 row `stage2a_pretokenized`.
 
-**Done when**: `tools.check_pipelines` passed and its sample grids were looked at, 7 configs × 3 repeats in
-`results/raw/step2_data.csv`, CV ≤ ~3 % (table column `run_cv`), `results/notes/step2_data.md` written →
-commit, `git tag v1-data`.
+**Stage by stage** (the order above; measure a stage's "before" before the stage itself):
+```powershell
+uv run python -m hpc.bench --suite stages --only resnet50/stage1a_workers     # 1. time it: 5 runs, ~10 min
+uv run python -m analysis.tables --stage resnet50/stage1a_workers             # 2. what did it buy?
+```
+3. Profile it: [GUIDE_resnet50.md](GUIDE_resnet50.md) / [GUIDE_bert.md](GUIDE_bert.md) §2. The nsys capture's
+   `notes.md` opens with the same speedup and the profile numbers next to the previous stage's.
+4. Next stage. Runs already in `results/raw/stages.csv` are skipped, so `--only` runs just the new stage's 5 repeats.
+   `--dry-run` shows what would run.
+
+**Or all at once**, overnight: `uv run python -m hpc.bench --suite stages`. The 21 stages are interleaved round-robin
+(r0 of every stage, then r1, …), which protects the before/after ratios best against slow drift. Then profile every
+stage afterwards. If it's interrupted, re-run the same command: it resumes.
+
+**Drift check** (stage by stage, a stage and its "before" are timed in different sessions). After the ResNet
+baseline, compare it with Step 1's measurement of the same settings (~80 img/s):
+```powershell
+uv run python -m analysis.tables --stage resnet50/baseline
+uv run python -m tools.query_results --suite step1_replay --config resnet50/r0_naive --summary
+```
+They should agree within ~2–3 %. If not, find out why before going on (power mode, background load, a cold file cache).
+`analysis.tables --stage` flags a `step x` within twice the run-to-run CV as "within run-to-run noise": report those
+as "no measurable change".
+
+**The whole table**: `uv run python -m analysis.tables` (suite `stages`; columns `previous`, `step x`,
+`vs baseline`, `run_cv`; also writes `results/summary/stages.csv`).
+
+Write the **"why ~1.8× and not 2×"** analysis from `stage3b_tf32` → `stage3c_bf16`: its `step x`, the per-phase times
+(`uv run python -m tools.query_results --suite stages --config resnet50/stage3b resnet50/stage3c --cols samples_per_s fwd_ms_mean bwd_ms_mean opt_ms_mean --summary`),
+and the GEMM/conv vs element-wise time shares from the `stage3c_bf16` nsys capture.
+
+While Smart App Control is on, the compile stages (4b, 4c) and every BERT stage fail ([GUIDE_bert.md](GUIDE_bert.md)
+§8). The suite records the failures and carries on; once it's off, the same command runs only what is missing.
+
+**Done when**: 21 stages × 5 runs in `results/raw/stages.csv`, `run_cv` ≤ ~3 % for every stage, the drift check
+agrees, every stage profiled per the guides' §6, `results/notes/stages.md` written (per stage: its `step x` and what the
+profile shows) → commit, `git tag v1-stages`.
 
 ---
 
-## 4. Step 3 — compute, proposal stages 3–4 + BERT stage 5 (Project 1) — ~85 min unattended (first compiles included)
+## 4. Data × compute matrix — ~1 h unattended
 
+The matrix runs each loader level (naive = baseline, tuned = stage 1b, full = stage 2b) under each compute level (FP32,
+stage 4a's BF16 + NHWC, stage 4c's everything), plus the GPU's demand at the two faster compute levels. It shows the
+bottleneck moving: faster compute only pays once the loader keeps up.
 ```powershell
-uv run python -m hpc.bench --suite step3_compute
-uv run python -m analysis.tables --suite step3_compute --baseline resnet50/stage2b_shards bert/stage2a_pretokenized
+uv run python -m hpc.bench --suite final_matrix          # 11 configs x 3 repeats
+uv run python -m analysis.tables --suite final_matrix
 ```
-Profiles for these stages (after the suite): the §6 rows `stage3a_nosync` to `stage4b_compile` in
-[GUIDE_resnet50.md](GUIDE_resnet50.md), and `stage3a_nosync` to `stage5a_dynamic_pad` in [GUIDE_bert.md](GUIDE_bert.md):
-syncs gone (3a), tensor pipe in ncu (3b/3c), transposes gone (4a), fused attention (BERT 4a), kernel count (4b),
-fused optimizer (4c), recompiles (BERT 5a).
+**Done when**: 33 runs in `results/raw/final_matrix.csv`, `run_cv` ≤ ~3 % → commit.
 
-Write the **"why ~1.8× and not 2×"** analysis from `stage3b_tf32` → `stage3c_bf16` (per-phase times in the
-CSV + the GEMM/conv vs element-wise time shares from the `stage3c_bf16` nsys kernel summary), and the convergence spot check:
+---
+
+## 5. Final: "after" profiles, convergence, figures — ~1.5 h attended + ~2 h unattended
+
+The **"after" profiles**: `tools\capture.bat -Stage final -Tool nsys` / `-Tool ncu` (and `-Model bert`), the same
+captures and screenshots as the baseline ([GUIDE_resnet50.md](GUIDE_resnet50.md) and [GUIDE_bert.md](GUIDE_bert.md),
+§4–§5; use ncu's *Add Baseline* for kernels). The whole-ladder before/after:
+`tools\capture.bat -Stage final -Tool compare -Against baseline`. Then:
 ```powershell
 uv run python -m hpc.train --config configs/resnet50/final.toml --mode converge --epochs 5 --seed 0
-```
-**Done when**: `results/notes/step3_compute.md` written → commit, `git tag v2-precision; git tag v3-layout; git tag v4-compile`.
-
----
-
-## 5. Final campaign — overnight + ~1.5 h attended
-
-```powershell
-# overnight, in this order (~3.3 h total)
-uv run python -m hpc.bench --suite final; uv run python -m hpc.bench --suite final_matrix
-```
-Next day: the **"after" profiles**, `tools\capture.bat -Stage final -Tool nsys` / `-Tool ncu` (and `-Model bert`):
-the same captures and screenshots as the baseline ([GUIDE_resnet50.md](GUIDE_resnet50.md) and
-[GUIDE_bert.md](GUIDE_bert.md), §4–§5; use ncu's *Add Baseline* for the before/after comparison). Then:
-```powershell
 uv run python -m hpc.train --config configs/resnet50/final.toml --mode converge --epochs 5 --seed 1
 uv run python -m hpc.train --config configs/bert/final.toml --mode converge --epochs 3 --seed 0
 uv run python -m hpc.train --config configs/bert/final.toml --mode converge --epochs 3 --seed 1
-uv run python -m analysis.tables --suite final --baseline resnet50/baseline bert/baseline   # baseline vs every stage, per model
+uv run python -m analysis.tables                   # every stage: step x and vs baseline, per model
 uv run python -m analysis.plots
 ```
 **Done when**: every figure in `results/figures/` renders and has been looked at, final accuracy is
-within ±1 pp of the baseline reference, `results/notes/final.md` written → commit, `git tag v5-final`.
+within ±1 pp of the baseline reference, `results/notes/final.md` written → commit, `git tag v2-final`.
 
 ---
 
@@ -179,14 +207,17 @@ within ±1 pp of the baseline reference, `results/notes/final.md` written → co
 `tools\capture.bat [-Model bert] -Stage <any config in configs/<model>/> -Tool nsys|ncu|pyspy|recompiles`, then the
 GUI steps of [GUIDE_resnet50.md](GUIDE_resnet50.md) or [GUIDE_bert.md](GUIDE_bert.md) §4–§5. Every capture gets its
 own time-stamped folder (`results/profiles/<stage>/<model>/<tool>/<stamp>/`) with `notes.md`, so repeat as often as
-needed. `-DryRun` shows the commands without running them. For an extra timed run of one stage outside a suite:
-`uv run python -m hpc.train --config configs/resnet50/final.toml --mode bench --suite variants --repeat 0`.
+needed. `-DryRun` shows the commands without running them. `tools\capture.bat -Stage <stage> -Tool compare` re-prints a
+capture's "Before -> after" (e.g. once its suite runs have finished). For an extra timed run of one stage outside a
+suite: `uv run python -m hpc.train --config configs/resnet50/final.toml --mode bench --suite variants --repeat 0`.
 
 ## 7. Switching scope
 
-- **Project 1 only**: edit `configs/resnet50/stage3a_nosync.toml` → `inherits = "stage1b_prefetch.toml"`,
-  skip §3 and the stage 2a/2b rows. Everything else is unchanged.
-- **Project 5 only**: run §1–§3 and `final_matrix`; the compute ladder (§4) becomes optional.
+- **Project 1 only**: edit `configs/resnet50/stage3a_nosync.toml` → `inherits = "stage1b_prefetch.toml"`, and
+  remove `stage2a_uint8_gpu` / `stage2b_shards` from `configs/suites/stages.toml` (and BERT's `stage2a_pretokenized` only
+  if 3a is re-pointed too). Everything else is unchanged.
+- **Project 5 only**: time only stages 0–2 in §3 (`--only resnet50/baseline resnet50/stage1 resnet50/stage2
+  bert/baseline bert/stage2`), then §4 (`final_matrix`); the compute stages become optional.
 
 ## 8. Time budget
 
@@ -194,11 +225,11 @@ needed. `-DryRun` shows the commands without running them. For an extra timed ru
 |---|---|---|
 | 1 Baseline (without its profiles) | ~45 min | ~2 h (convergence) |
 | 2 Calibrate | ~40 min | — |
-| 3 Step 2 | ~15 min | ~35 min |
-| 4 Step 3 | ~30 min | ~85 min + 75 min convergence |
-| 5 Final (without its profiles) | ~45 min | ~3.3 h + ~2 h convergence |
+| 3 Stages suite (21 stages × 5 runs; ~10 min per stage) | ~30 min | ~3.5–4 h (overnight, or ~10 min per stage while profiling) |
+| 4 Data × compute matrix | ~5 min | ~1 h |
+| 5 Final (without its profiles) | ~45 min | ~2 h (convergence) |
 | Profiling, all stages (the two guides) | ~2–2.5 h | — |
-| **Total** | **~5–5.5 h** | **~11 h** (fits in 2–3 nights) |
+| **Total** | **~5 h** | **~9 h** (fits in 2 nights) |
 
 ## 9. Troubleshooting
 

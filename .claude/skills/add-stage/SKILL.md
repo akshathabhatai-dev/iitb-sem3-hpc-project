@@ -6,8 +6,8 @@ description: Use when adding, inserting, renaming or changing an optimisation ru
 # Adding a stage
 
 1. **Check the parent is not being changed in place.** A rung with any row in a suite CSV is frozen
-   (`uv run python -m tools.query_results --suite <suite> --config <model>/<stage> --summary` for step2_data,
-   step3_compute, final, final_matrix). Never edit `baseline.toml`. Only exception: unmeasured calibrations in
+   (`uv run python -m tools.query_results --suite <suite> --config <model>/<stage> --summary` for stages and
+   final_matrix). Never edit `baseline.toml`. Only exception: unmeasured calibrations in
    RUNBOOK section 2 (`stage1a_workers` worker count, `stage4b_compile` compile mode).
 2. **Name it** `configs/<model>/stage<N><letter>_<change>.toml`. N = proposal stage: 1 data loading, 2 moving &
    storing data, 3 number precision, 4 fewer/bigger GPU ops, 5 padding (BERT). Letter = next free in that stage.
@@ -28,10 +28,11 @@ description: Use when adding, inserting, renaming or changing an optimisation ru
    to `baseline.toml` or any measured parent (it changes the hash of every descendant, so every suite re-runs them).
    Inserting mid-chain means re-pointing the next stage's `inherits`, which changes it and everything after: if those
    are measured, branch instead (like BERT 5a/5b, both on 4c) or append at the end.
-5. **final.toml** is just `inherits = "<last stage>.toml"`. Re-point it only if the new stage becomes the last one;
-   that re-runs `final` in the final suite.
-6. **Add it to a suite** (see the suite-composition skill): stages 1-2 -> `configs/suites/step2_data.toml`, stages 3-4
-   and BERT 5 -> `configs/suites/step3_compute.toml`, headline stages -> `configs/suites/final.toml`.
+5. **final.toml** is just `inherits = "<last stage>.toml"`. Re-point it only if the new stage becomes the last one.
+   It is not in any suite (it would duplicate the last stage); its profiles and convergence runs follow the pointer.
+6. **Add it to `configs/suites/stages.toml`** (see the suite-composition skill) right after the stage it inherits,
+   so `analysis.tables` can give its `step x` over that parent. Time it with
+   `uv run python -m hpc.bench --suite stages --only <model>/<stem>`, then `uv run python -m analysis.tables --stage <model>/<stem>`.
 7. **Smoke-test only it**: `uv run python -m tools.smoke_configs --only <model>/<stem> --skip-converge`. `--only` is a
    substring of the config path (and of suite compositions), so `stage3b` alone matches both models. It rewrites the
    committed `results/notes/smoke_summary.md` with just this subset: `git checkout results/notes/smoke_summary.md`

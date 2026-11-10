@@ -1,9 +1,12 @@
 """Suite runner: interleaved repeats, cooldown gate, resumable.
 
-    uv run python -m hpc.bench --suite step2_data
-    uv run python -m hpc.bench --suite step2_data --dry-run
+    uv run python -m hpc.bench --suite stages
+    uv run python -m hpc.bench --suite stages --dry-run
+    uv run python -m hpc.bench --suite stages --only resnet50/stage1a_workers     # one stage at a time
 
-A suite file (configs/suites/<name>.toml) lists configs and a repeat count.
+A suite file (configs/suites/<name>.toml) lists configs and a repeat count. --only keeps the
+configs whose path contains any of the given substrings, so a suite can be measured stage by
+stage without editing it.
 Configs are interleaved round-robin (A B C A B C ...) so slow thermal drift is
 spread evenly across configs. Each run is a fresh process (no allocator or
 compile-cache state carried between configs). (config hash, repeat) pairs already in
@@ -48,6 +51,8 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--suite", required=True, help="configs/suites/<suite>.toml")
     ap.add_argument("--repeats", type=int, default=None, help="override the suite's repeat count")
+    ap.add_argument("--only", nargs="+", default=None, metavar="SUBSTR",
+                    help="only the configs whose path contains one of these, e.g. resnet50/stage1a_workers")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--force", action="store_true", help="pass --force to runs (dev only)")
     args = ap.parse_args()
@@ -56,11 +61,16 @@ def main() -> None:
         suite = tomllib.load(f)
     repeats = args.repeats or suite.get("repeats", 3)
     configs = suite["configs"]
+    if args.only:
+        configs = [c for c in configs if any(s in c for s in args.only)]
+        if not configs:
+            sys.exit(f"--only {' '.join(args.only)} matches no config of suite {args.suite}")
+        print("--only keeps: " + ", ".join(configs))
     hashes = {c: config_hash(load(c)) for c in configs}
     done = done_pairs(args.suite)
     plan = [(r, c) for r in range(repeats) for c in configs if (hashes[c], r) not in done]
     print(f"suite {args.suite}: {len(configs)} configs x {repeats} repeats, "
-          f"{len(plan)} runs to go ({len(done)} already done)")
+          f"{len(plan)} runs to go ({len(configs) * repeats - len(plan)} already done)")
     if args.dry_run:
         for r, c in plan:
             print(f"  r{r}  {c}")

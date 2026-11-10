@@ -14,10 +14,15 @@
                                                                # elevated window: a cold-cache BENCHMARK, not a profile
         tools\capture.bat -Model bert -Stage stage5a_dynamic_pad -Tool recompiles   # torch.compile recompiles, no profiler
         tools\capture.bat -Tool summary -Path results\profiles\baseline\resnet50\nsys\20261025-0938
+        tools\capture.bat -Stage stage1a_workers -Tool compare        # what this stage changed vs the previous one
+        tools\capture.bat -Stage final -Tool compare -Against baseline
         tools\capture.bat -Model bert -Stage stage3c_bf16 -Tool nsys
 
     Each capture gets a new folder results\profiles\<stage>\<model>\<tool>\<yyyyMMdd-HHmm>\ holding raw\ (the
-    reports, git-ignored), the exported CSVs, and notes.md with the numbers filled in.
+    reports, git-ignored), the exported CSVs, and notes.md with the numbers filled in. An nsys capture's notes.md
+    opens with "Before -> after": the stage's speedup over the stage it inherits (from the stages suite, via
+    analysis.tables --stage: valid timing) and its profile numbers next to the nearest earlier stage that has an nsys
+    capture (or -Against <stage>), which explain that speedup. -Tool compare prints the same for existing captures.
 
     The profiled program is always tools\profile_run.py. It runs on the base interpreter through tools\venv_exec.py,
     never through uv run, because the venv's python.exe is only a launcher. It refuses to start when the benchmark
@@ -29,7 +34,8 @@
 param(
     [ValidateSet("resnet50", "bert")][string]$Model = "resnet50",
     [string]$Stage = "",
-    [Parameter(Mandatory = $true)][ValidateSet("nsys", "ncu", "pyspy", "cold", "recompiles", "summary")][string]$Tool,
+    [Parameter(Mandatory = $true)][ValidateSet("nsys", "ncu", "pyspy", "cold", "recompiles", "summary", "compare")][string]$Tool,
+    [string]$Against = "",
     [string[]]$Kernels = @(),
     [int]$Steps = 0,
     [int]$WarmupS = 0,
@@ -115,8 +121,8 @@ function New-CaptureDir([string]$tool) {
     return $dir
 }
 
-function Get-LatestCapture([string]$tool, [string]$mustHave = "") {
-    $base = "results\profiles\$Stage\$Model\$tool"
+function Get-LatestCapture([string]$tool, [string]$mustHave = "", [string]$stageName = $script:Stage) {
+    $base = "results\profiles\$stageName\$Model\$tool"
     if (-not (Test-Path $base)) { return $null }
     $dirs = Get-ChildItem $base -Directory | Where-Object { $_.Name -notmatch "cold" } | Sort-Object Name
     if ($mustHave) { $dirs = $dirs | Where-Object { Test-Path (Join-Path $_.FullName $mustHave) } }
@@ -278,7 +284,93 @@ function Get-NsysSummary([string]$dir) {
     $top = @($k | Select-Object -First 5 | ForEach-Object {
         [pscustomobject]@{ Pct = $_."Time (%)"; PerStep = (Fmt ((Num $_.Instances) / $nStep)); Name = $_.Name }
     })
-    return [pscustomobject]@{ Metrics = $m; Top = $top }
+
+    # the same numbers unformatted, for Before -> after. Kind "pp": a share, compared as a difference in
+    # percentage points; "x": a count or a time, compared as a ratio
+    $per = { param($ns) $ns / $nStep / 1e6 }
+    $nan = [double]::NaN
+    $util = $nan
+    if ($u.Count) { $util = Num $u[0]."In-Use (%)" }
+    # a missing export (older captures) is "n/a", not 0; an exported but empty gaps file means no gaps
+    $gapCount = $nan
+    if (Find-File $dir "analyze_gpu_gaps*.csv") { $gapCount = [double]$g.Count }
+    if (-not $p.Count) { $cudnnOther = $nan; $cudnnBn = $nan; $cublas = $nan }
+    $raw = @(
+        [pscustomobject]@{ Name = "load share (CPU: load / step), %"; Value = 100 * $loadNs / $stepNs; Kind = "pp" },
+        [pscustomobject]@{ Name = "GPU busy (kernel time / profiled time), %"; Value = 100 * $kernNs / $profNs; Kind = "pp" },
+        [pscustomobject]@{ Name = "GPU utilisation (nsys analyze), %"; Value = $util; Kind = "pp" },
+        [pscustomobject]@{ Name = "GPU idle gaps >= 100 ms"; Value = $gapCount; Kind = "x" },
+        [pscustomobject]@{ Name = "cudaStreamSynchronize per step"; Value = $sync / $nStep; Kind = "x" },
+        [pscustomobject]@{ Name = "kernels per step"; Value = (Get-Sum $k "Instances") / $nStep; Kind = "x" },
+        [pscustomobject]@{ Name = "H2D MB per step"; Value = $h2dMB / $nStep; Kind = "x" },
+        [pscustomobject]@{ Name = "GPU ms per step (projected)"; Value = (& $per $gpuStep); Kind = "x" },
+        [pscustomobject]@{ Name = "  forward ms"; Value = (& $per $fwd); Kind = "x" },
+        [pscustomobject]@{ Name = "  backward ms (step - fwd - opt - h2d)"; Value = (& $per $bwd); Kind = "x" },
+        [pscustomobject]@{ Name = "  optimizer ms"; Value = (& $per $opt); Kind = "x" },
+        [pscustomobject]@{ Name = "  cuDNN convolutions ms"; Value = (& $per $cudnnOther); Kind = "x" },
+        [pscustomobject]@{ Name = "  cuDNN BatchNorm ms"; Value = (& $per $cudnnBn); Kind = "x" },
+        [pscustomobject]@{ Name = "  cuBLAS GEMMs ms"; Value = (& $per $cublas); Kind = "x" }
+    )
+    return [pscustomobject]@{ Metrics = $m; Top = $top; Raw = $raw }
+}
+
+function Get-StageChain([string]$stageName) {
+    # the stages this one inherits from, nearest first (configs\<model>\<stage>.toml "inherits" lines;
+    # the regex is anchored so a commented-out inherits line is ignored)
+    $chain = @()
+    $cur = $stageName
+    for ($i = 0; $i -lt 50; $i++) {
+        $f = "configs\$Model\$cur.toml"
+        if (-not (Test-Path $f)) { break }
+        $hit = [regex]::Match((Get-Content -Raw $f), '(?m)^\s*inherits\s*=\s*"([^"]+)"')
+        if (-not $hit.Success) { break }
+        $cur = [IO.Path]::GetFileNameWithoutExtension($hit.Groups[1].Value)
+        $chain += $cur
+    }
+    return , $chain
+}
+
+function Get-BeforeAfter([string]$thisDir) {
+    # Markdown lines: the stage's speedup from the suite (valid timing), then its profile next to the
+    # nearest earlier stage with an nsys capture (explanation only: profiled runs are not speeds)
+    $lines = @("## Before -> after", "", "### Speedup (stages suite: repeated, unprofiled runs)", "")
+    $sp = @(& $script:Uv run python -m analysis.tables --stage "$Model/$Stage")
+    if ($LASTEXITCODE -ne 0 -or -not $sp.Count) {
+        $sp = @("(failed; run: uv run python -m analysis.tables --stage $Model/$Stage)")
+    }
+    $lines += $sp
+    $lines += @("", "### Profile next to the previous stage (explains the speedup; never quote it as a speed)", "")
+    $prevStage = ""; $prevDir = $null
+    if ($Against) {
+        $prevStage = $Against
+        $prevDir = Get-LatestCapture "nsys" "nsys_cuda_gpu_kern_sum.csv" $Against
+        if (-not $prevDir) { return , ($lines + "No nsys capture of ``$Against`` yet.") }
+    } else {
+        $chain = Get-StageChain $Stage
+        if (-not $chain.Count) { return , ($lines + "Stage 0: nothing to compare with.") }
+        foreach ($s in $chain) {
+            $d = Get-LatestCapture "nsys" "nsys_cuda_gpu_kern_sum.csv" $s
+            if ($d) { $prevStage = $s; $prevDir = $d; break }
+        }
+        if (-not $prevDir) {
+            return , ($lines + "No earlier stage ($($chain -join ', ')) has an nsys capture yet.")
+        }
+    }
+    $a = Get-NsysSummary $prevDir
+    $b = Get-NsysSummary $thisDir
+    $lines += @("Previous: ``$prevStage`` (capture ``$(Split-Path $prevDir -Leaf)``); this: ``$Stage`` (capture ``$(Split-Path $thisDir -Leaf)``).", "",
+                "| metric | $prevStage | $Stage | change |", "|---|---|---|---|")
+    for ($i = 0; $i -lt $b.Raw.Count; $i++) {
+        $x = $a.Raw[$i].Value; $y = $b.Raw[$i].Value
+        $change = "n/a"
+        $ok = -not ([double]::IsNaN($x) -or [double]::IsNaN($y) -or [double]::IsInfinity($x) -or [double]::IsInfinity($y))
+        if ($ok -and $b.Raw[$i].Kind -eq "pp") { $change = ("{0:+0.0;-0.0;0.0} pp" -f ($y - $x)) }
+        elseif ($ok -and $x -gt 0) { $change = ("x {0:N2}" -f ($y / $x)) }
+        elseif ($ok -and $x -eq 0 -and $y -eq 0) { $change = "same" }
+        $lines += "| $($b.Raw[$i].Name.Trim()) | $(Fmt $x 'N1') | $(Fmt $y 'N1') | $change |"
+    }
+    $lines += @("", "Re-check later: ``tools\capture.bat -Model $Model -Stage $Stage -Tool compare``.")
+    return , $lines
 }
 
 function Write-NsysSummary($s) {
@@ -350,8 +442,12 @@ function Invoke-Nsys {
 
     $s = Get-NsysSummary $out
     Write-NsysSummary $s
+    $ba = Get-BeforeAfter $out
+    Write-Host ""
+    foreach ($l in $ba) { Write-Host $l }
     $notes = Get-NotesHeader $cache
-    $notes += @("## Numbers (profiled run: shares and counts only, never speeds)", "", "| Metric | Value |", "|---|---|")
+    $notes += $ba
+    $notes += @("", "## Numbers (profiled run: shares and counts only, never speeds)", "", "| Metric | Value |", "|---|---|")
     foreach ($e in $s.Metrics.GetEnumerator()) { $notes += "| $($e.Key.Trim()) | $($e.Value) |" }
     $notes += @("", "## Top kernels (pick the Nsight Compute stems from these; guide section 5)", "",
                 "| Time % | per step | Kernel |", "|---|---|---|")
@@ -503,6 +599,15 @@ function Invoke-Recompiles {
     Write-Utf8 "$out\notes.md" $notes
 }
 
+function Invoke-Compare {
+    # no profiler: Before -> after for the stage's latest nsys capture (speedup from the suite + profile deltas)
+    Initialize-Tools
+    $dir = Get-LatestCapture "nsys" "nsys_cuda_gpu_kern_sum.csv"
+    if (-not $dir) { throw "no nsys capture for $Model/$Stage yet: run -Tool nsys first" }
+    Write-Host "this stage: $dir" -ForegroundColor Green
+    foreach ($l in (Get-BeforeAfter $dir)) { Write-Host $l }
+}
+
 function Invoke-Summary {
     $dir = $Path
     if (-not $dir) {
@@ -536,6 +641,7 @@ try {
     if ($DryRun) { Write-Host "DRY RUN: commands are printed, nothing runs" -ForegroundColor Yellow }
     switch ($Tool) {
         "summary" { Invoke-Summary }
+        "compare" { Assert-Stage; Invoke-Compare }
         "cold" { Assert-Stage; Invoke-Cold }
         "nsys" { Assert-Stage; Invoke-Nsys }
         "ncu" { Assert-Stage; Invoke-Ncu }

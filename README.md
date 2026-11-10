@@ -51,14 +51,14 @@ Profiling additionally needs Nsight Systems/Compute and GPU performance counters
 | Machine model (roofline, PCIe, decode, thermal, CPU threads) | `uv run python -m tools.mb_roofline` · `tools.mb_pcie` · `tools.mb_decode` · `tools.mb_thermal` · `tools.mb_cpu_threads` |
 | BERT padding waste per padding policy (SST-2, CPU only) | `uv run python -m tools.mb_padding` |
 | One benchmark run | `uv run python -m hpc.train --config configs/resnet50/baseline.toml --mode bench --suite adhoc` |
-| A suite (interleaved repeats, resumable) | `uv run python -m hpc.bench --suite step2_data` |
+| Time stages (suite `stages`: every stage × 5 runs; resumable) | `uv run python -m hpc.bench --suite stages --only resnet50/stage1a_workers` (one stage; no `--only` = all, interleaved; also `--suite final_matrix`) |
 | Convergence run | `uv run python -m hpc.train --config configs/resnet50/baseline.toml --mode converge --epochs 5` |
 | Max batch per precision | `uv run python -m tools.max_batch --config configs/resnet50/baseline.toml --precision fp32_ieee` |
-| Look up results (per run + mean/spread per config) | `uv run python -m tools.query_results --suite step2_data --config resnet50/` (`--list`, `--summary`, `--cols …`, `--list-cols`) |
-| Summarise a suite (speedup per model) | `uv run python -m analysis.tables --suite final --baseline resnet50/baseline bert/baseline` |
-| Profile a stage (Nsight Systems / Compute, py-spy), then read it in the GUI | `tools\capture.bat -Stage baseline -Tool nsys` (also `-Tool ncu`, `-Tool pyspy`, `-Model bert`); walkthroughs: [docs/GUIDE_resnet50.md](docs/GUIDE_resnet50.md) · [docs/GUIDE_bert.md](docs/GUIDE_bert.md) |
+| Look up results (per run + mean/spread per config) | `uv run python -m tools.query_results --suite stages --config resnet50/` (`--list`, `--summary`, `--cols …`, `--list-cols`) |
+| What a change bought (vs the stage it inherits) / the whole table | `uv run python -m analysis.tables --stage resnet50/stage1a_workers` / `uv run python -m analysis.tables` (`step x`, `vs baseline`) |
+| Profile a stage (Nsight Systems / Compute, py-spy), then read it in the GUI | `tools\capture.bat -Stage baseline -Tool nsys` (also `-Tool ncu`, `-Tool pyspy`, `-Tool compare`, `-Model bert`); walkthroughs: [docs/GUIDE_resnet50.md](docs/GUIDE_resnet50.md) · [docs/GUIDE_bert.md](docs/GUIDE_bert.md) |
 | Cold-cache run (elevated window, RAMMap) | `tools\capture.bat -Stage baseline -Tool cold -RamMap "<path to RAMMap.exe>"` ([GUIDE_resnet50.md](docs/GUIDE_resnet50.md) §7b) |
-| Pipeline correctness checks (run before the Step 2 suite, RUNBOOK §3) | `uv run python -m tools.check_pipelines` |
+| Pipeline correctness checks (run before timing the stages, RUNBOOK §3) | `uv run python -m tools.check_pipelines` |
 | Smoke-test every config | `uv run python -m tools.smoke_configs` |
 
 ## Measurement protocol

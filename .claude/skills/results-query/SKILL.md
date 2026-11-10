@@ -1,6 +1,6 @@
 ---
 name: results-query
-description: Use for ANY question about measured results in this repo - throughput / samples/s / tokens/s, speedup, step time, data-wait, per-phase times, GPU clock, power, temperature, repeat spread or CV, "how fast was stage X", "compare A vs B", "did suite Y finish", "which runs are invalid". Covers results/raw/*.csv (suite CSVs step1_*, step2_data, step3_compute, final, final_matrix, *_cold, calibrate, adhoc; also machine_*, max_batch, padding, converge), results/summary/, profile notes.md. Use tools/query_results.py; never Read the CSVs.
+description: Use for ANY question about measured results in this repo - throughput / samples/s / tokens/s, speedup, step time, data-wait, per-phase times, GPU clock, power, temperature, repeat spread or CV, "how fast was stage X", "compare A vs B", "did suite Y finish", "which runs are invalid". Covers results/raw/*.csv (suite CSVs stages, final_matrix, step1_*, *_cold, calibrate, adhoc; also machine_*, max_batch, padding, converge), results/summary/, profile notes.md. Use tools/query_results.py; never Read the CSVs.
 ---
 
 # Querying results
@@ -9,10 +9,10 @@ Suite CSVs have 110+ columns per row. Never `Read`, `Grep` or `Get-Content` `res
 
 ```powershell
 uv run python -m tools.query_results --list                                   # CSVs + row counts
-uv run python -m tools.query_results --suite step2_data                       # per-run rows + per-config summary
-uv run python -m tools.query_results --suite final --config resnet50/ --summary
-uv run python -m tools.query_results --suite step3_compute --config bert/stage5 --cols useful_tokens_per_s padded_token_frac step_ms_p50
-uv run python -m tools.query_results --suite step2_data --list-cols _ms_       # find column names (substring)
+uv run python -m tools.query_results --suite stages                           # per-run rows + per-config summary
+uv run python -m tools.query_results --suite stages --config resnet50/ --summary
+uv run python -m tools.query_results --suite stages --config bert/stage5 --cols useful_tokens_per_s padded_token_frac step_ms_p50
+uv run python -m tools.query_results --suite stages --list-cols _ms_           # find column names (substring)
 ```
 
 - Config names are `config_file` without `configs/` and `.toml`: `resnet50/baseline`,
@@ -37,9 +37,14 @@ uv run python -m tools.query_results --suite step2_data --list-cols _ms_       #
 
 ## Other sources
 
-- Official speedup table (medians; also writes `results/summary/<suite>.csv`):
-  `uv run python -m analysis.tables --suite <suite> --baseline resnet50/baseline bert/baseline`
-  (step3_compute uses `--baseline resnet50/stage2b_shards bert/stage2a_pretokenized`).
+- Official speedup table (medians; also writes `results/summary/<suite>.csv`): `uv run python -m analysis.tables`
+  (suite `stages` by default; `--suite final_matrix` for the matrix). Columns `previous` + `step x` = this stage over
+  the nearest stage it inherits that is in the suite (what one change bought), `vs baseline` = over its model's
+  baseline (`--baseline` overrides), `run_cv`.
+- "What did stage X buy?": `uv run python -m analysis.tables --stage resnet50/stage1a_workers` (ASCII, writes nothing;
+  flags a step within twice the larger CV as noise; `final` maps to its identical last stage by config hash).
+- Stages timed one at a time (`hpc.bench --only`) are not interleaved with their parent: the drift check is the
+  baseline vs Step 1 (`--suite step1_replay --config resnet50/r0_naive`, ~80 img/s), RUNBOOK section 3.
 - Per-step / telemetry traces `results/raw/runs/<run_id>/` are Read-denied. If truly needed, aggregate them in a
   one-off `uv run python -c "..."` with pandas and print only the numbers.
 - Profile facts (shares, counts, top kernels): `results/profiles/<stage>/<model>/<tool>/<stamp>/notes.md`; or

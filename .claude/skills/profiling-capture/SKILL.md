@@ -6,7 +6,7 @@ description: Use for profiling a stage or editing the profiling path - "profile"
 # Profiling captures
 
 Profiles give shares, counts, kernel names and screenshots, never speeds (speeds: suites, results-query skill).
-Run captures only after the stage's suite has run. One capture at a time; the user runs them (they need the machine
+Run a stage's capture only after its 5 runs in the `stages` suite (`hpc.bench --suite stages --only <model>/<stage>`). One capture at a time; the user runs them (they need the machine
 idle and on AC). The step-by-step GUI walkthrough is `docs/GUIDE_resnet50.md` / `docs/GUIDE_bert.md`: point to the
 section instead of restating it. Both: section 3 script, 4 nsys, 5 ncu, 6 what to capture per stage. ResNet: 7 RAMMap
 and cold runs, 8 py-spy, 9 troubleshooting. BERT: 7 recompiles, 8 troubleshooting (Smart App Control).
@@ -25,9 +25,10 @@ Always `tools\capture.bat ...` (works in cmd and PowerShell; the machine blocks 
 | cold-cache benchmark (elevated window, ResNet only) | `tools\capture.bat -Stage <stage> -Tool cold -RamMap "<path>\RAMMap.exe"` |
 | torch.compile recompile count (no profiler) | `tools\capture.bat -Model bert -Stage stage5a_dynamic_pad -Tool recompiles` |
 | re-print numbers of a capture | `tools\capture.bat -Tool summary -Path <capture folder>` (or `-Stage` = its latest nsys) |
+| Before -> after of a stage (no profiler) | `tools\capture.bat -Stage <stage> -Tool compare [-Against <stage>]` |
 
 Parameters (from the `param()` block of capture.ps1): `-Model resnet50|bert` (default resnet50), `-Stage` = file
-stem in `configs\<model>\`, `-Tool nsys|ncu|pyspy|cold|recompiles|summary` (required), `-Kernels`, `-Steps`
+stem in `configs\<model>\`, `-Tool nsys|ncu|pyspy|cold|recompiles|summary|compare` (required), `-Against` (compare), `-Kernels`, `-Steps`
 (default 20; 3 for ncu), `-WarmupS` (default 45; 20 for ncu; use 60 for ncu / 120 for nsys on compile stages with a
 cold cache), `-Seconds` (py-spy, 30), `-Repeats` (cold, 3), `-Suite` (cold; default `step1_cold` for baseline else
 `step2_cold`), `-RamMap`, `-Path`, `-NoWarmCache`, `-Force` (skips pre-flight; notes.md marks it "NOT evidence"),
@@ -39,8 +40,9 @@ Kernel stems: letters, digits, `_` only; no tile sizes or layouts (`128x64`, `_n
 ## Output
 
 `results\profiles\<stage>\<model>\<tool>\<yyyyMMdd-HHmm>\`: `raw\` (reports, git-ignored, Read-denied), Nsight CSV
-exports (`nsys_*.csv`, `analyze_*.csv`, `ncu_details_<i>.csv`), `notes.md` (numbers, top kernels, screenshot
-checklist, a `saw: TODO` the user fills in from the GUI), the user's `*.png`. Commit everything except `raw\`. Read
+exports (`nsys_*.csv`, `analyze_*.csv`, `ncu_details_<i>.csv`), `notes.md` (nsys: opens with "Before -> after" =
+the `analysis.tables --stage` speedup + a profile table against the nearest ancestor stage with an nsys capture, via
+the toml `inherits` chain; then numbers, top kernels, screenshot checklist, a `saw: TODO` the user fills in from the GUI), the user's `*.png`. Commit everything except `raw\`. Read
 `notes.md`, not the exports.
 
 ## Launch path (why it is built this way)
