@@ -1,0 +1,2 @@
+config,runs,plateau,samples_per_s,step_ms_p50,step_ms_p95,data_wait_frac,gpu_span_frac,achieved_tflops,pct_of_measured_peak,cpu_core_s_per_sample,peak_mem_reserved_mib,sm_clock_median,temp_max,throttled_frac,thr_min,thr_max,run_cv
+resnet50/baseline,12,1.0,71.21470198883543,891.1748500104295,967.6297999947565,0.40252618476091306,0.597144462265748,1.7296648696204802,19.33048323858176,141.612548828125,6776.0,1860.0,72.0,0.6520539998945314,51.57343557285339,74.23677806445157,0.08889184989482656
