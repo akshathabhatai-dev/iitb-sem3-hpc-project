@@ -55,7 +55,7 @@ torch.profiler + HTA (`results/profiles/baseline/*/torch/`), padding stats (`res
 | 1.3 | CPU multithreading: thread-scaling curve + Amdahl fit | `uv run python -m tools.mb_cpu_threads` | ~15 min | `results/raw/cpu_threads.csv`, `ceilings.json` |
 | 1.4 | Max batch per precision (memory efficiency) | see block below | ~15 min | `results/raw/max_batch.csv` |
 | 1.5 | Convergence references (unattended) | see block below | ~2 h | `results/raw/converge.csv` |
-| 1.6 | Cold-cache run (stall ladder S3), **elevated window** | `tools\capture.bat -Stage baseline -Tool cold -RamMap "D:\Software\RAMMap\RAMMap.exe"` ([GUIDE_resnet50.md](GUIDE_resnet50.md) §7b) | ~15 min | `results/raw/step1_cold.csv` |
+| 1.6 | Cold-cache run (stall ladder S3), **elevated window** | `tools\capture.bat -Stage baseline -Tool cold -RamMap "D:\Software\RAMMap\RAMMap.exe"` ([GUIDE_resnet50.md](GUIDE_resnet50.md) §7b) | ~15 min | `results/raw/step1_cold.csv`; pointer `results/profiles/baseline/resnet50/cold/<stamp>/notes.md` |
 
 ```powershell
 # 1.4 max batch (ResNet already has fp32_ieee; BERT already has fp32_ieee)
