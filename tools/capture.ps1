@@ -107,10 +107,12 @@ function Assert-Stage {
     }
 }
 
-function New-CaptureDir([string]$tool) {
+function New-CaptureDir([string]$tool, [switch]$NoRaw) {
     $dir = "results\profiles\$Stage\$Model\$tool\$(Get-Date -Format yyyyMMdd-HHmm)"
     if (Test-Path $dir) { $dir = "$dir$(Get-Date -Format ss)" }   # two captures in the same minute
-    if (-not $DryRun) { New-Item -ItemType Directory -Force "$dir\raw" | Out-Null }
+    $make = "$dir\raw"
+    if ($NoRaw) { $make = $dir }
+    if (-not $DryRun) { New-Item -ItemType Directory -Force $make | Out-Null }
     Write-Host "capture folder: $dir" -ForegroundColor Green
     return $dir
 }
@@ -461,20 +463,69 @@ function Invoke-Cold {
     }
     if (-not (Test-Path $RamMap) -and -not $DryRun) { throw "RAMMap not found at $RamMap (pass -RamMap <path>)" }
     $venvPy = ".venv\Scripts\python.exe"   # nothing profiles this run, so the venv launcher is fine
+    # The data stays in results\raw (suite CSV + runs\<run_id>\, where analysis and query_results read it);
+    # the capture folder only holds notes.md, so the stage's profiles folder lists this run too.
+    $out = New-CaptureDir "cold" -NoRaw
     Write-Host "cold-cache BENCHMARK: $Repeats repeats of $($script:Cfg) -> results\raw\$suiteName.csv" -ForegroundColor Green
-    for ($r = 0; $r -lt $Repeats; $r++) {
-        Show-Command $RamMap @("-AcceptEula", "-Et")
-        if (-not $DryRun) {
-            Start-Process -FilePath $RamMap -ArgumentList "-AcceptEula", "-Et" -Wait   # = Empty -> Empty Standby List
-            Start-Sleep -Seconds 5
+    $start = Get-Date
+    $status = "incomplete (stopped before the last repeat)"
+    try {
+        for ($r = 0; $r -lt $Repeats; $r++) {
+            Show-Command $RamMap @("-AcceptEula", "-Et")
+            if (-not $DryRun) {
+                Start-Process -FilePath $RamMap -ArgumentList "-AcceptEula", "-Et" -Wait   # = Empty -> Empty Standby List
+                Start-Sleep -Seconds 5
+            }
+            $a = @("-m", "hpc.train", "--config", $script:Cfg, "--mode", "bench", "--suite", $suiteName,
+                   "--repeat", "$r", "--set", "run.cache_state=cold")
+            if ($Force) { $a += "--force" }
+            $rc = Invoke-Native $venvPy $a
+            if ($rc -ne 0) { $status = "FAILED at repeat $r (exit $rc)"; throw "repeat $r failed (exit $rc)" }
         }
-        $a = @("-m", "hpc.train", "--config", $script:Cfg, "--mode", "bench", "--suite", $suiteName,
-               "--repeat", "$r", "--set", "run.cache_state=cold")
-        if ($Force) { $a += "--force" }
-        $rc = Invoke-Native $venvPy $a
-        if ($rc -ne 0) { throw "repeat $r failed (exit $rc)" }
+        $status = "complete ($Repeats repeats)"
     }
-    [void](Invoke-Native $venvPy @("-m", "analysis.tables", "--suite", $suiteName))
+    finally {
+        Write-ColdNotes $out $suiteName $start $status $venvPy
+    }
+}
+
+function Write-ColdNotes([string]$out, [string]$suiteName, [datetime]$start, [string]$status, [string]$venvPy) {
+    $t = @("-m", "analysis.tables", "--suite", $suiteName)
+    $q = @("-m", "tools.query_results", "--suite", $suiteName, "--config", "$Model/$Stage", "--summary")
+    Show-Command $venvPy $t
+    Show-Command $venvPy $q
+    if ($DryRun) { return }
+    $table = @(& $venvPy @t)   # a markdown table: printed here and pasted into notes.md as is
+    $table | Out-Host
+    $runs = @(Get-ChildItem "results\raw\runs" -Directory -Filter "$Stage-r*" -ErrorAction SilentlyContinue |
+              Where-Object { $_.CreationTime -ge $start } | Sort-Object Name | ForEach-Object { $_.Name })
+    $summary = @(& $venvPy @q)
+    $dot = [char]0x00B7   # this file is read as ANSI by PowerShell 5.1, so no literal non-ASCII characters
+    $gate = "passed (hpc.train refuses to run a benchmark otherwise)"
+    if ($Force) { $gate = "SKIPPED with -Force: these rows are NOT evidence" }
+    $notes = @(
+        "# $Stage $dot $Model $dot cold $dot $(Get-Date -Format 'yyyy-MM-dd HH:mm')",
+        "",
+        "Cold-cache BENCHMARK (timing, not a profile). The data is in ``results/raw/$suiteName.csv``; this file only points to it.",
+        "",
+        "- commit: $(Get-CommitText)",
+        "- pre-flight: $gate",
+        "- status: $status",
+        "- command: ``$(Get-CommandText)``",
+        "- before each repeat: ``$RamMap -AcceptEula -Et`` (Empty Standby List), 5 s pause, then ``hpc.train --mode bench --set run.cache_state=cold``",
+        "- suite: ``$suiteName`` -> ``results/raw/$suiteName.csv``",
+        "",
+        "## Runs (``results/raw/runs/<run_id>/``)",
+        ""
+    )
+    if ($runs.Count -eq 0) { $notes += "- none found" } else { $notes += @($runs | ForEach-Object { "- ``$_``" }) }
+    $notes += @("", "## Table (``analysis.tables --suite $suiteName``, all rows in the suite)", "")
+    $notes += $table
+    $notes += @("", "## Summary (all ``$Stage`` rows in ``$suiteName``, including earlier runs)", "",
+                "``uv run python -m tools.query_results --suite $suiteName --config $Model/$Stage``", "", '```')
+    $notes += $summary
+    $notes += @('```', "")
+    Write-Utf8 "$out\notes.md" $notes
 }
 
 function Invoke-Recompiles {

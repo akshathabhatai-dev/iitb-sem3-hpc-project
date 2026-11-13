@@ -41,7 +41,9 @@ Kernel stems: letters, digits, `_` only; no tile sizes or layouts (`128x64`, `_n
 `results\profiles\<stage>\<model>\<tool>\<yyyyMMdd-HHmm>\`: `raw\` (reports, git-ignored, Read-denied), Nsight CSV
 exports (`nsys_*.csv`, `analyze_*.csv`, `ncu_details_<i>.csv`), `notes.md` (numbers, top kernels, screenshot
 checklist, a `saw: TODO` the user fills in from the GUI), the user's `*.png`. Commit everything except `raw\`. Read
-`notes.md`, not the exports.
+`notes.md`, not the exports. Exception, `-Tool cold`: a benchmark, so its rows stay in `results\raw\<suite>.csv` and
+`results\raw\runs\<run_id>\` (`analysis.tables` and `query_results` read them there); its `cold\<stamp>\` folder has no `raw\`, only a
+`notes.md` pointer (RAMMap command, status, run IDs, `analysis.tables` table, `query_results` summary), written even when a repeat fails.
 
 ## Launch path (why it is built this way)
 
