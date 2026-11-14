@@ -403,6 +403,10 @@ read is really a RAM read. RAMMap shows this, and it empties the cache for cold 
    For each of the 3 repeats it empties the standby list (RAMMap `-Et`, the same as *Empty → Empty Standby List*), waits
    5 s, then runs one bench repeat with `run.cache_state=cold` into `results\raw\step1_cold.csv`. At the end it prints
    `analysis.tables --suite step1_cold`. Takes ~15 min. A wrong path stops it at once with `RAMMap not found at …`.
+   The data stays in `results\raw\` (suite CSV and `runs\<run_id>\`), where `analysis.tables` and `query_results`
+   read it. It also writes `results\profiles\<stage>\resnet50\cold\<yyyyMMdd-HHmm>\notes.md` next to the other
+   captures: commit, pre-flight, status, the RAMMap command, the run IDs, the `analysis.tables` table printed in the terminal and a `query_results` summary. It writes this
+   file even when a repeat fails, and then marks the run as failed.
 3. Optional, the shards: `tools\capture.bat -Stage stage2b_shards -Tool cold -RamMap "D:\Software\RAMMap\RAMMap.exe"`,
    which writes `results\raw\step2_cold.csv`.
 4. Compare with the warm rows: `uv run python -m analysis.tables` (suite `stages`).

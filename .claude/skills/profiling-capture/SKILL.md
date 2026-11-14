@@ -53,7 +53,9 @@ Kernel stems: letters, digits, `_` only; no tile sizes or layouts (`128x64`, `_n
 exports (`nsys_*.csv`, `analyze_*.csv`, `ncu_details_<i>.csv`), `notes.md` (nsys: opens with "Before -> after" =
 the `analysis.tables --stage` speedup + a profile table against the nearest ancestor stage with an nsys capture, via
 the toml `inherits` chain; then numbers, top kernels, screenshot checklist, a `saw: TODO` the user fills in from the GUI), the user's `*.png`. Commit everything except `raw\`. Read
-`notes.md`, not the exports.
+`notes.md`, not the exports. Exception, `-Tool cold`: a benchmark, so its rows stay in `results\raw\<suite>.csv` and
+`results\raw\runs\<run_id>\` (`analysis.tables` and `query_results` read them there); its `cold\<stamp>\` folder has no `raw\`, only a
+`notes.md` pointer (RAMMap command, status, run IDs, `analysis.tables` table, `query_results` summary), written even when a repeat fails.
 
 ## Launch path (why it is built this way)
 
