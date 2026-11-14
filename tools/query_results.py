@@ -11,17 +11,21 @@ Configs are identified by config_file (as in analysis.tables: "resnet50/baseline
 repeat across models. --config filters by substring (several = OR). The FIRST column also gets
 min / max / cv across repeats in the summary; the others get the mean.
 Reads this machine's results/raw/<machine>/ (hpc.machine); --machine <id> reads another machine's.
+Every --suite query is also written to results/summary/<machine>/query_<suite>[_<config filter>].md
+(the command and the same tables); --list and --list-cols only print.
 """
 
 from __future__ import annotations
 
 import argparse
+import re
 import sys
+from datetime import datetime
 
 import pandas as pd
 
 from hpc import RESULTS
-from hpc.machine import known_machines, machine_id, raw_dir
+from hpc.machine import known_machines, machine_id, raw_dir, summary_dir
 
 DEFAULT_COLS = ["samples_per_s", "step_ms_p50", "data_wait_frac", "gpu_span_frac", "achieved_tflops",
                 "sm_clock_median", "power_mean_w", "power_limit_mean_w", "temp_max", "cpu_pct_mean"]
@@ -30,6 +34,20 @@ TEXT_COLS = ["useful_tokens_per_s", "padded_token_frac"]  # added when the rows 
 
 def short_name(config_file: str) -> str:
     return " + ".join(p.strip().removeprefix("configs/").replace(".toml", "") for p in str(config_file).split("+"))
+
+
+def write_markdown(machine: str, suite: str, filters: list[str], blocks: list[str]) -> None:
+    """results/summary/<machine>/query_<suite>[_<filters>].md: the command, then each printed table."""
+    tag = "_".join(re.sub(r"[^A-Za-z0-9_.-]+", "-", f).strip("-") for f in filters)
+    out = summary_dir(machine) / (f"query_{suite}_{tag}.md" if tag else f"query_{suite}.md")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    cmd = "uv run python -m tools.query_results " + " ".join(sys.argv[1:])
+    text = [f"# {suite}" + (f": {', '.join(filters)}" if filters else ""), "",
+            f"- machine: `{machine}`", f"- written: {datetime.now():%Y-%m-%d %H:%M}", f"- command: `{cmd}`", ""]
+    for b in blocks:
+        text += ["```", b.strip("\n"), "```", ""]
+    out.write_text("\n".join(text), encoding="utf-8")
+    print(f"\nwrote {out.relative_to(RESULTS.parent).as_posix()}", file=sys.stderr)
 
 
 def list_csvs(machine: str) -> None:
@@ -97,21 +115,25 @@ def main() -> None:
     pd.set_option("display.max_colwidth", 70)
     fmt = lambda x: f"{x:.4g}"  # noqa: E731
 
+    blocks: list[str] = []
+
+    def emit(text: str) -> None:
+        print(text)
+        blocks.append(text)
+
     if "preflight_failures" in df:
         bad = df[df["preflight_failures"].fillna("").astype(str).str.len() > 0]
         if len(bad):
-            print(f"WARNING: {len(bad)} rows ran with pre-flight failures (--force; not valid data): "
+            emit(f"WARNING: {len(bad)} rows ran with pre-flight failures (--force; not valid data): "
                   + ", ".join(sorted(set(bad["config"]))))
 
     ids = [c for c in ("config", "repeat") if c in df]
     if not args.summary or not key:
         extra = [c for c in ("plateau_reached",) if c in df and c not in cols]
-        print(df[ids + cols + extra].to_string(index=False, float_format=fmt))
-    if not key:
-        return
-
-    num = [c for c in cols if pd.api.types.is_numeric_dtype(df[c])]
+        emit(df[ids + cols + extra].to_string(index=False, float_format=fmt))
+    num = [c for c in cols if pd.api.types.is_numeric_dtype(df[c])] if key else []
     if not num:
+        write_markdown(machine, args.suite, args.config, blocks)
         return
     g = df.groupby("config", sort=False)
     out = g[num].mean()
@@ -120,8 +142,9 @@ def main() -> None:
     out.insert(2, f"{first}_min", g[first].min())
     out.insert(3, f"{first}_max", g[first].max())
     out.insert(4, f"{first}_cv", g[first].std() / g[first].mean())
-    print(f"\nmean per config ({first}: also min / max / cv across repeats)")
-    print(out.to_string(float_format=fmt))
+    print()
+    emit(f"mean per config ({first}: also min / max / cv across repeats)\n" + out.to_string(float_format=fmt))
+    write_markdown(machine, args.suite, args.config, blocks)
 
 
 if __name__ == "__main__":

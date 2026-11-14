@@ -46,11 +46,14 @@ uv run python -m tools.query_results --machine <id> --suite stages --summary  # 
 
 ## Other sources
 
-- Official speedup table (medians; also writes `results/summary/<machine>/<suite>.csv`): `uv run python -m analysis.tables`
+- Every `query_results --suite` call also writes `results/summary/<machine>/query_<suite>[_<config>].md`
+  (overwritten by the next query with the same suite and `--config`).
+- Official speedup table (medians; also writes `results/summary/<machine>/<suite>.md` and `<suite>.csv`): `uv run python -m analysis.tables`
   (suite `stages` by default; `--suite final_matrix` for the matrix). Columns `previous` + `step x` = this stage over
   the nearest stage it inherits that is in the suite (what one change bought), `vs baseline` = over its model's
   baseline (`--baseline` overrides), `run_cv`.
-- "What did stage X buy?": `uv run python -m analysis.tables --stage resnet50/stage1a_workers` (ASCII, writes nothing;
+- "What did stage X buy?": `uv run python -m analysis.tables --stage resnet50/stage1a_workers` (ASCII; also writes
+  `results/summary/<machine>/<suite>_<model>_<stage>.md`;
   flags a step within twice the larger CV as noise; `final` maps to its identical last stage by config hash).
 - Stages timed one at a time (`hpc.bench --only`) are not interleaved with their parent: the drift check is the
   baseline vs Step 1 (`--suite step1_replay --config resnet50/r0_naive`, ~80 img/s), RUNBOOK section 3.

@@ -5,19 +5,22 @@
     uv run python -m analysis.tables --stage resnet50/stage1a_workers   # one stage vs the one before it
 
 Reads this machine's results/raw/<machine>/<suite>.csv (hpc.machine), so every comparison is between runs of
-one machine; --machine <id> reads another machine's. Prints a markdown table and writes
-results/summary/<machine>/<suite>.csv. Per config:
+one machine; --machine <id> reads another machine's. Prints a markdown table and writes it to
+results/summary/<machine>/<suite>.md, plus the numbers to results/summary/<machine>/<suite>.csv. Per config:
     vs baseline   median samples/s / that of its model's baseline (default <model>/baseline; --baseline overrides)
     previous      the nearest stage it inherits from that is in the same suite (hpc.config.ancestors)
     step x        median samples/s / that of `previous`: what this one config change bought
---stage prints only that comparison, ASCII-only (tools\\capture.ps1 puts it into notes.md), and
-writes nothing. A step smaller than twice the larger run-to-run CV is flagged as within noise.
+--stage prints only that comparison, ASCII-only (tools\\capture.ps1 puts it into notes.md), and writes it to
+results/summary/<machine>/<suite>_<model>_<stage>.md (the "wrote" line goes to stderr, so stdout is only the
+comparison). A step smaller than twice the larger run-to-run CV is flagged as within noise.
 """
 
 from __future__ import annotations
 
 import argparse
 import os
+import sys
+from datetime import datetime
 
 import pandas as pd
 
@@ -167,6 +170,16 @@ def stage_report(suite: str, stage: str) -> str:
     return "\n".join(lines)
 
 
+def write_markdown(name: str, title: str, body: str) -> None:
+    """results/summary/<machine>/<name>.md: the command, then the printed markdown."""
+    out = summary_dir() / f"{name}.md"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    cmd = "uv run python -m analysis.tables " + " ".join(sys.argv[1:])
+    out.write_text(f"# {title}\n\n- machine: `{machine_id()}`\n- written: {datetime.now():%Y-%m-%d %H:%M}\n"
+                   f"- command: `{cmd}`\n\n{body}\n", encoding="utf-8")
+    print(f"wrote {out.relative_to(ROOT).as_posix()}", file=sys.stderr)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--suite", default="stages", help="results/raw/<machine>/<suite>.csv (default: stages)")
@@ -179,9 +192,15 @@ def main() -> None:
         os.environ["HPC_MACHINE"] = args.machine
         machine_id.cache_clear()
     if args.stage:
-        print(stage_report(args.suite, args.stage.removeprefix("configs/").removesuffix(".toml")))
+        stage = args.stage.removeprefix("configs/").removesuffix(".toml")
+        report = stage_report(args.suite, stage)
+        print(report)
+        if (raw_dir() / f"{args.suite}.csv").exists():
+            write_markdown(f"{args.suite}_{stage.replace('/', '_')}", f"{stage} vs the stage before it", report)
         return
-    print(to_markdown(summarize(args.suite, args.baseline)))
+    table = to_markdown(summarize(args.suite, args.baseline))
+    print(table)
+    write_markdown(args.suite, f"Suite {args.suite}", table)
 
 
 if __name__ == "__main__":

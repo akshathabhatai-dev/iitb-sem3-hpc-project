@@ -669,7 +669,17 @@ function Invoke-Compare {
     $dir = Get-LatestCapture "nsys" "nsys_cuda_gpu_kern_sum.csv"
     if (-not $dir) { throw "no nsys capture for $Model/$Stage yet: run -Tool nsys first" }
     Write-Host "this stage: $dir" -ForegroundColor Green
-    foreach ($l in (Get-BeforeAfter $dir)) { Write-Host $l }
+    $body = Get-BeforeAfter $dir
+    foreach ($l in $body) { Write-Host $l }
+    if ($DryRun) { return }
+    # written next to the capture's notes.md: compare.md, or compare_vs_<stage>.md with -Against
+    $name = "compare.md"; if ($Against) { $name = "compare_vs_$Against.md" }
+    $head = @("# $Stage vs previous stage, $Model (compare)", "",
+              "- machine: $(Get-Machine)", "- written: $(Get-Date -Format 'yyyy-MM-dd HH:mm')",
+              "- command: ``tools\capture.bat -Model $Model -Stage $Stage -Tool compare$(if ($Against) { " -Against $Against" })``", "")
+    $full = Join-Path $dir $name
+    [IO.File]::WriteAllText($full, ((@($head) + @($body)) -join "`n") + "`n", (New-Object System.Text.UTF8Encoding $false))
+    Write-Host "wrote $full" -ForegroundColor Green
 }
 
 function Invoke-Summary {

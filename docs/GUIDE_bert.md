@@ -100,7 +100,7 @@ directly; it also means the commands are the same in cmd and in PowerShell. For 
 | `tools\capture.bat -Model bert -Stage baseline -Tool ncu -Kernels ampere_sgemm_64x64_nn,ampere_sgemm_128x64_tn,cutlass_80_simt_sgemm` | one Nsight Compute report per kernel, numbers, `notes.md` |
 | `tools\capture.bat -Model bert -Stage stage5a_dynamic_pad -Tool recompiles` | counts `torch.compile` recompiles (no profiler; §7) |
 | `tools\capture.bat -Tool summary -Path <capture folder>` | prints the numbers of an existing nsys or ncu capture again |
-| `tools\capture.bat -Model bert -Stage stage3c_bf16 -Tool compare` | prints "Before -> after" for the stage's latest nsys capture: its speedup from the suite, and its profile next to the nearest earlier stage with an nsys capture (no profiling) |
+| `tools\capture.bat -Model bert -Stage stage3c_bf16 -Tool compare` | prints "Before -> after" for the stage's latest nsys capture: its speedup from the suite, and its profile next to the nearest earlier stage with an nsys capture (no profiling), and saves it as `compare.md` in that capture folder (`compare_vs_<stage>.md` with `-Against`) |
 | `tools\capture.bat -Model bert -Stage final -Tool compare -Against baseline` | the same against a stage of your choice: here, the whole ladder |
 | add `-DryRun` | prints every command it would run, runs nothing |
 
