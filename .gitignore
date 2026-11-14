@@ -23,4 +23,3 @@ results/raw/*/smoke.csv
 results/raw/*/converge_smoke.csv
 results/raw/*/runs_smoke/
 results/raw/*/smoke_failures/
-results/machine/*/smoke.json
