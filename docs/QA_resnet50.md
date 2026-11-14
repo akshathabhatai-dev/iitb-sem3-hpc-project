@@ -471,10 +471,7 @@ ceiling is ~1.002×.)*
 **Q: In Nsight I still see a gap between steps with `prefetcher = "stream"`. Is that right?**
 No. In capture `nsys/20261110-1832` *GR Active* / *SMs Active* have a ~6 ms slit at every step boundary, and the 38.5 MB
 *Memcpy HtoD* (Stream 13, pinned, 6.1 ms) sits exactly inside it; its launch latency is 61 µs, so it was issued when
-the GPU was already idle. Three readings agree:
-- `notes.md`: GPU utilisation (kernels *or* copies running) 99.3 % vs GPU busy (kernels) 98.2 %: 1.1 % of 565 ms ≈
-  6.2 ms per step in which a copy runs and no kernel does, i.e. the copy. Stage 1a: 97.9 − 95.2 % ≈ 15.4 ms = its
-  default-stream copy, as expected there. Overlap makes this difference ≈ 0.
+the GPU was already idle. Two more readings agree:
 - `nsys_nvtx_gpu_proj_sum.csv`: both copies belong to `load` (2 GPU ops, 6.0 ms projected vs 0.75 ms of CPU): they are
   issued after the previous step's `loss.item()` returned.
 - Suite: step − GPU = 6.6 ms in 1b against 0.7 ms in 1a.
@@ -517,7 +514,59 @@ Yes, after the fix is committed. Machine idle, Nsight closed, on AC (pre-flight 
    step x vs 1a ≈ 1.04; `step_ms_p50` − `gpu_step_ms_p50` ≈ 1 ms and `gpu_span_frac` ≈ 0.998
    (`uv run python -m tools.query_results --suite stages --config resnet50/stage1b --cols step_ms_p50 gpu_step_ms_p50 gpu_span_frac`).
 3. `tools\capture.bat -Stage stage1b_prefetch -Tool nsys`: at a step boundary the Stream 13 copy sits under the step's
-   first kernels and *SMs Active* has no slit; in `notes.md` GPU utilisation − GPU busy ≈ 0. Save the overlap zoom,
+   first kernels and *SMs Active* has no slit; in `notes.md` GPU busy rises (98.2 % before) and GPU utilisation can
+   exceed 100 % (it adds copy time to kernel time, so > 100 % only when they overlap). Save the overlap zoom,
    `timeline_2steps.png`, `kernels_top10.png`; write `saw:`.
 4. Baseline and 1a stay valid: their copies are on the compute stream by design (nothing to serialise), and the timer's
    extra kernel is ~10 µs in a 570–810 ms step.
+
+### Re-timed and re-captured (2026-11-14)
+
+**Q: In the new capture (`nsys/20261114-1332`) the gap is < 1 ms. Is that OK?**
+Yes. Zoomed to a step boundary, the 38.5 MB *Memcpy HtoD* (Stream 13, 3.08 ms) sits on its own row under
+*[All Streams]* while the next step's forward kernels run on the row below: the copy is hidden. What is left (~0.94 ms
+in the screenshot) is not the copy but the `loss.item()` round trip: the GPU finishes the step, the CPU wakes from
+`cudaStreamSynchronize`, takes the next batch, queues its copy and launches the first forward kernel, and the GPU idles
+meanwhile. It matches the ~1.1 ms measured with the batch already on the GPU (table above). 0.94 / 565 ms = 0.2 % of
+the step: stage 3a (`sync_every_step = false`) removes it, so 3a's ceiling is ~1.002× ("within noise" expected). Also
+in the capture: GPU busy 98.2 → 99.1 %, the copy now runs at 11.7 GiB/s (the link's 10–12 GB/s), syncs per step 1.
+
+**Q: `notes.md` says GPU utilisation 100.2 %. How?**
+nsys's `gpu_time_util` adds copy time to kernel time; it is not the share of time the GPU did something. Above 100 %
+is only possible when copies overlap kernels, so here it is evidence of the overlap. It also means utilisation − busy
+is just the copy time, overlapped or not, not the "copy running alone" time an earlier answer here claimed (corrected
+above). Overlap shows as GPU busy rising, utilisation > 100 %, and the copy and kernels at the same time on the
+timeline.
+
+**Q: The suite says cv 51.9 % and "within run-to-run noise". Why?**
+`uv run python -m tools.query_results --suite stages --config resnet50/stage1b --cols samples_per_s step_ms_p50
+step_ms_mean step_ms_p95 window_s steps`:
+
+| repeat | img/s | step p50 | step mean | step p95 | window |
+|---|---|---|---|---|---|
+| 0, 2, 3 | 117.8 / 118.0 / 117.8 | 543 ms | 543 ms | 545 ms | 60 s |
+| 1 | 41.9 | 543.8 ms | 1538 ms | 573 ms | 153 s, 100 steps |
+| 4 | 32.1 | 543.9 ms | 2007 ms | 588 ms | 199 s, 100 steps |
+
+Repeats 1 and 4 are disturbed: almost every step is normal (p50, p95), but one or a few steps hold ~100 s and ~146 s of
+stall inside the window, with `gpu_span_frac` ≈ 1, so the GPU work itself was held up (the machine sleeping or locking,
+or another program using the GPU). Not data about 1b (L5 §3.4: σ = interference). The three clean runs are exactly the
+prediction: 543 ms per step (GPU 542 + ~1 ms), ~118 img/s, step x ≈ 118 / 113.3 = 1.04, with cv ~0.1 %.
+
+**Q: What do I do with repeats 1 and 4?**
+Re-time them: delete their two rows from `results/raw/stages.csv` and their folders
+`results/raw/runs/stage1b_prefetch-r1-20261114-131503/` and `stage1b_prefetch-r4-20261114-132359/`, then, machine idle (no Nsight GUI,
+no sleep/lock), run `uv run python -m hpc.bench --suite stages --only resnet50/stage1b_prefetch`: only the two missing
+repeats run (~8 min). Then `uv run python -m analysis.tables --stage resnet50/stage1b_prefetch`, and re-capture
+`tools\capture.bat -Stage stage1b_prefetch -Tool nsys` so `notes.md`'s Before -> after quotes the clean step x.
+
+**Q: Where in Nsight Systems do I find "GPU busy 99.1 %"?**
+Nowhere as one number: `tools/capture.ps1` (`Get-NsysSummary`) computes it from two of the CSVs that `nsys stats`
+exports into the capture folder: GPU busy = sum of *Total Time* over all kernels (`nsys_cuda_gpu_kern_sum.csv`, the
+GUI's *Stats System View → CUDA GPU Kernel Summary*) ÷ the length of the `profiled` NVTX range (`nsys_nvtx_sum.csv`;
+in the GUI, hover `profiled [11.318 s]` on the NVTX row). 1b before the fix: 11.100 / 11.299 s = 98.2 % (10.0 ms
+per step without a kernel); after: 11.223 / 11.319 s = 99.1 % (4.8 ms per step: the ~0.9 ms boundary slit plus
+small launch gaps between the 676 kernels and the memsets). Not the same as the *99.0 % Kernels / 1.0 % Memory* labels
+on the CUDA HW row: those split the GPU's *operation* time between kernels and copies, not wall time. GPU utilisation
+is `nsys analyze`'s `gpu_time_util` rule (`analyze_gpu_time_util_threshold=101.csv`), which adds copy time to kernel
+time.

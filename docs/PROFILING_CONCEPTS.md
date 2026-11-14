@@ -173,9 +173,10 @@ move it?", not "how do I rewrite it".
   queue the next copy: the Apex prefetcher order); (2) the measurement itself: a CUDA timing event recorded right
   after the copy is queued, when the compute stream's last operation was `loss.item()`'s device-to-host copy, queues
   behind the 6 ms upload, and the kernels behind it wait (`StepTimer` now launches a one-element kernel first). How
-  to tell: in nsys, *GPU utilisation* (kernels or copies) − *GPU busy* (kernels) = time a copy runs alone; in the
-  suite, `step_ms_p50` − `gpu_step_ms_p50`. Both should be ~0 when the copy is hidden. The observer can change the
-  observed (P §2): check a timing tool against a run without it.
+  to tell: on the timeline the copy and the kernels run at the same time on different rows, with no GPU gap around
+  the copy; in `notes.md` GPU busy rises, and nsys's GPU utilisation (which *adds* copy time to kernel time) can exceed
+  100 %, only possible with overlap; in the suite, `step_ms_p50` − `gpu_step_ms_p50` ≈ 1 ms (the sync round trip)
+  instead of ≈ copy time. The observer can change the observed (P §2): check a timing tool against a run without it.
 - **Units**: PCIe in GB/s vs network in Gb/s, a factor of 8 (P §20, L4 §18.1).
 - **On a laptop, CPU load slows the GPU.** CPU and GPU share one power budget: the GPU's power limit moves within
   35–50 W and rises when the CPU is idle (L3 §6.1 power budgets). Wasted CPU work (spinning) therefore costs GPU
@@ -247,7 +248,7 @@ direction: guide §6.
 | Stage | Concept (source) | Expected evidence |
 |---|---|---|
 | ResNet 1a `workers` | the decode is a serial section; parallelise it **one level up**, across images in worker processes, not inside each tiny per-image op (P §11.2 call-count rule; L5 §8.2–8.3; L3 §5). Choose `num_workers` from the supply curve (`tools.mb_loader`) read as a scaling study (efficiency, Karp–Flatt, L4 §9, §12.1; cores, W3 §2.5), but decide by supply against GPU demand: once supply exceeds demand the GPU is the critical path (L5 §8.2) | GPU gaps shrink or vanish; `load` on the main thread becomes a short wait; GPU time per step unchanged. Ceiling = overlap bound (§3) |
-| ResNet 1b `prefetch` | pinned memory + a side stream make the copy asynchronous so it overlaps compute (L3 §14.2, P §20); the compute stream waits only for its own batch's copy (§5 "a second stream is not yet overlap") | copies leave stream 7; data-wait ~0; no GPU gap at the step boundary (utilisation − busy ≈ 0) |
+| ResNet 1b `prefetch` | pinned memory + a side stream make the copy asynchronous so it overlaps compute (L3 §14.2, P §20); the compute stream waits only for its own batch's copy (§5 "a second stream is not yet overlap") | copies leave stream 7; data-wait ~0; the copy runs under the next step's kernels; the step boundary keeps only the < 1 ms `loss.item()` round trip (GPU busy 98.2 → 99.1 %) |
 | ResNet 2a `uint8_gpu` | move fewer bytes (4× smaller batch over PCIe) and move normalisation onto the GPU (L3 §14 golden rule) | H2D size /4; less CPU time per image |
 | ResNet 2b `shards` | the I/O wall: a few large sequential reads instead of one file per image, and pre-resized JPEGs (less to decode) (W1 §6.3, L5 §7.3) | warm ≈ same while loading is already hidden behind compute; cold runs much faster (guide §7b) |
 | 3a `nosync` (both) | the `.item()` trap removed; the CPU can run ahead like the "waiter at the ticket rail" (L3 §14.2, L4 §3.1) | `cudaStreamSynchronize` blocks disappear; small gain once loading already overlaps |

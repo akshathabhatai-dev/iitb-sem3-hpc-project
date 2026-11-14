@@ -2,8 +2,8 @@
 
 > **Captured with the StreamPrefetcher wait-order bug (fixed 2026-11-14): the before-fix evidence, not stage 1b.**
 > The compute stream waited for the *next* batch's copy, so the copy never overlapped compute: a ~6 ms GPU gap at every
-> step boundary (GPU utilisation 99.3 % − GPU busy 98.2 % ≈ 6.2 ms/step of copy-only time). The speedup below is from
-> the pre-fix suite rows, now in `results/raw/stages_1b_waitstream.csv`. Re-capture after re-timing 1b.
+> step boundary with the copy inside it (GPU busy 98.2 %; after the fix 99.1 %, capture `20261114-1332`). The speedup
+> below is from the pre-fix suite rows, now in `results/raw/stages_1b_waitstream.csv`.
 > Details: `docs/plan/2026-11-14-stream-prefetcher-wait-order.md`, `docs/QA_resnet50.md` (stage 1b).
 
 - commit: 158eb5a (with uncommitted changes)

@@ -66,3 +66,9 @@ Verified: real DataLoader + `StepTimer`, both fixes: copy 91 % hidden, boundary 
 `hpc.train` step − GPU 6.5 → 1.1 ms (543 ms per step, 117.8 img/s at full clock; `--force`, not data). Smoke:
 `resnet50/stage1b` (and its 4a composition) and `resnet50/stage2a` pass; the 4c composition fails on the known Smart App
 Control block.
+
+Correction (after the re-capture `20261114-1332`, GPU utilisation 100.2 %): nsys's GPU utilisation adds copy time to
+kernel time, so utilisation − busy is the copy time whether or not it overlaps; the Context's first bullet and the
+"*GPU in use* − *GPU busy* ≈ 0" check above are wrong as indicators. Overlap shows as GPU busy rising (98.2 → 99.1 %),
+utilisation above 100 %, and the copy beside the kernels on the timeline. The diagnosis rested on the timeline, the
+torch.profiler share-hidden measurements and the suite's step − GPU, and stands.
