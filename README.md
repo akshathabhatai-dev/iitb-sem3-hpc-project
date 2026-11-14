@@ -46,6 +46,9 @@ Profiling additionally needs Nsight Systems/Compute and GPU performance counters
 
 ## Running
 
+Every command below is also a `make` target (GNU Make, `choco install make`): `make help` lists each target with
+its parameters and a one-line usage, e.g. `make bench-one MODEL=bert STAGE=stage3c_bf16`, `make suite SUITE=step2_data`.
+
 | What | Command |
 |---|---|
 | Machine model (roofline, PCIe, decode, thermal, CPU threads) | `uv run python -m tools.mb_roofline` · `tools.mb_pcie` · `tools.mb_decode` · `tools.mb_thermal` · `tools.mb_cpu_threads` |
