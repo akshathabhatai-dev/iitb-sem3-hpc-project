@@ -1,7 +1,7 @@
 # stages: resnet50/stage1a_workers
 
 - machine: `rtx4060-laptop_ultra9-185h`
-- written: 2026-11-14 21:17
+- written: 2026-11-14 21:24
 - command: `uv run python -m tools.query_results --suite stages --config resnet50/stage1a_workers --cols step_ms_mean step_ms_p50 step_ms_p95 step_ms_cv samples_per_s`
 
 ```

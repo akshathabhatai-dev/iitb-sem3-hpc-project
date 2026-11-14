@@ -1,7 +1,7 @@
 # resnet50/stage1a_workers vs the stage before it
 
 - machine: `rtx4060-laptop_ultra9-185h`
-- written: 2026-11-14 21:17
+- written: 2026-11-14 21:27
 - command: `uv run python -m analysis.tables --stage resnet50/stage1a_workers`
 
 Suite `stages` on machine `rtx4060-laptop_ultra9-185h`, median samples/s over the repeats (valid timing, not a profiled run):
