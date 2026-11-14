@@ -142,7 +142,13 @@ class ToDevice:
 
 
 class StreamPrefetcher:
-    """Copies batch i+1 to the GPU on a side stream while batch i computes."""
+    """Copies batch i+1 to the GPU on a side stream while batch i computes (NVIDIA Apex pattern).
+
+    Order matters: ``wait_stream`` waits for everything queued on the side stream so far, so the compute stream must
+    wait *before* batch i+1's copy is queued. Waiting after it (the 2026-11-10 stage 1b runs) made every step wait for
+    the next batch's copy, which with a per-step ``loss.item()`` serialises copy and compute
+    (docs/plan/2026-11-14-stream-prefetcher-wait-order.md).
+    """
 
     def __init__(self, it, to_device: ToDevice):
         self.it, self.to_device = it, to_device
@@ -158,16 +164,17 @@ class StreamPrefetcher:
         return self
 
     def __next__(self) -> dict:
+        cur = torch.cuda.current_stream()
+        cur.wait_stream(self.stream)  # only batch i's copy is queued here
         batch = self.next_batch
-        self._preload()
+        for t in batch.values():
+            t.record_stream(cur)  # memory allocated on the side stream, used on the compute stream
+        self._preload()  # batch i+1's copy now overlaps batch i's compute
         return batch
 
-    def wait(self, batch: dict) -> dict:
-        """Make the compute stream wait for the copy; keep memory alive across streams."""
-        cur = torch.cuda.current_stream()
-        cur.wait_stream(self.stream)
-        for t in batch.values():
-            t.record_stream(cur)
+    @staticmethod
+    def wait(batch: dict) -> dict:
+        """``to_device`` for prefetched batches: already on the GPU, the wait happened in ``__next__``."""
         return batch
 
 

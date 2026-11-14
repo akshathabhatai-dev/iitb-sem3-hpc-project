@@ -1,9 +1,15 @@
-"""Summarise a benchmark suite: one row per config, median across repeats.
+"""Summarise a benchmark suite: one row per config, median across repeats, and what each change bought.
 
-    uv run python -m analysis.tables --suite final --baseline resnet50/baseline bert/baseline
+    uv run python -m analysis.tables                                   # suite "stages"
+    uv run python -m analysis.tables --suite final_matrix
+    uv run python -m analysis.tables --stage resnet50/stage1a_workers   # one stage vs the one before it
 
-Prints a markdown table and writes results/summary/<suite>.csv. With --baseline (one config per
-model), each row's speedup is relative to the baseline of its own model.
+Prints a markdown table and writes results/summary/<suite>.csv. Per config:
+    vs baseline   median samples/s / that of its model's baseline (default <model>/baseline; --baseline overrides)
+    previous      the nearest stage it inherits from that is in the same suite (hpc.config.ancestors)
+    step x        median samples/s / that of `previous`: what this one config change bought
+--stage prints only that comparison, ASCII-only (tools\\capture.ps1 puts it into notes.md), and
+writes nothing. A step smaller than twice the larger run-to-run CV is flagged as within noise.
 """
 
 from __future__ import annotations
@@ -12,7 +18,8 @@ import argparse
 
 import pandas as pd
 
-from hpc import RESULTS
+from hpc import RESULTS, ROOT
+from hpc.config import ancestors, config_hash, load
 
 COLUMNS = {  # source column -> (header, format)
     "samples_per_s": ("samples/s", "{:.1f}"),
@@ -30,12 +37,19 @@ COLUMNS = {  # source column -> (header, format)
 }
 
 
-def summarize(suite: str, baselines: list[str] | None = None) -> pd.DataFrame:
-    df = pd.read_csv(RESULTS / "raw" / f"{suite}.csv")
+def config_name(config_file: str) -> str:
+    """configs/resnet50/stage1a_workers.toml -> resnet50/stage1a_workers (compositions part by part)."""
+    return " + ".join(p.strip().removeprefix("configs/").replace(".toml", "") for p in str(config_file).split("+"))
+
+
+def compute(suite: str, baselines: list[str] | None = None) -> pd.DataFrame:
+    df = pd.read_csv(RESULTS / "raw" / f"{suite}.csv", low_memory=False)
     # identity = config file (names like s0_synthetic_gpu repeat across models)
-    df["config"] = df["config_file"].str.replace("configs/", "", regex=False).str.replace(".toml", "", regex=False)
+    df["config"] = df["config_file"].map(config_name)
     g = df.groupby("config", sort=False)
     out = g[[c for c in COLUMNS if c in df]].median()
+    if "useful_tokens_per_s" in df and df["useful_tokens_per_s"].notna().any():
+        out["useful_tokens_per_s"] = g["useful_tokens_per_s"].median()
     out.insert(0, "runs", g.size())
     out.insert(1, "plateau", g["plateau_reached"].mean())
     out["thr_min"] = g["samples_per_s"].min()
@@ -44,34 +58,117 @@ def summarize(suite: str, baselines: list[str] | None = None) -> pd.DataFrame:
     if "cpu_core_s_per_sample" in out:
         out["cpu_core_s_per_sample"] *= 1e3
     # config names are "<model folder>/<stage>": a row is compared with the baseline of its own model
-    base = {b.split("/", 1)[0]: out.loc[b, "samples_per_s"] for b in baselines or [] if b in out.index}
+    if baselines is None:
+        baselines = [f"{m}/baseline" for m in dict.fromkeys(c.split("/", 1)[0] for c in out.index)]
+    base = {b.split("/", 1)[0]: out.loc[b, "samples_per_s"] for b in baselines if b in out.index}
     if base:
         out["speedup"] = [r / base[c.split("/", 1)[0]] if c.split("/", 1)[0] in base else float("nan")
                           for c, r in zip(out.index, out["samples_per_s"])]
+    prev = [next((a for a in ancestors(c) if a in out.index), None) for c in out.index]
+    out["previous"] = prev
+    out["step_speedup"] = [out.loc[c, "samples_per_s"] / out.loc[p, "samples_per_s"] if p else float("nan")
+                           for c, p in zip(out.index, prev)]
+    return out
+
+
+def summarize(suite: str, baselines: list[str] | None = None) -> pd.DataFrame:
+    out = compute(suite, baselines)
     (RESULTS / "summary").mkdir(parents=True, exist_ok=True)
     out.to_csv(RESULTS / "summary" / f"{suite}.csv")
     return out
 
 
+def within_noise(step: float, cvs: list[float]) -> bool:
+    cv = max((c for c in cvs if c == c), default=0.0)
+    return abs(step - 1) < 2 * cv
+
+
 def to_markdown(out: pd.DataFrame) -> str:
     cols = [c for c in COLUMNS if c in out]
-    extra = [c for c in ("speedup", "run_cv") if c in out]
-    head = ["config", "runs", *[COLUMNS[c][0] for c in cols], *extra]
+    has_prev = out["previous"].notna().any()
+    head = ["config", "runs", *[COLUMNS[c][0] for c in cols]]
+    head += ["previous", "step x"] if has_prev else []
+    head += ["vs baseline"] if "speedup" in out else []
+    head += ["run_cv"]
     lines = ["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
     for name, r in out.iterrows():
         cells = [name, f"{int(r['runs'])}"]
         cells += [COLUMNS[c][1].format(r[c]) if pd.notna(r[c]) else "—" for c in cols]
-        cells += ["—" if pd.isna(r[c]) else f"{r['speedup']:.2f}x" if c == "speedup" else f"{r[c]:.1%}"
-                  for c in extra]
+        if has_prev:
+            p = r["previous"]
+            cells += [p.split("/", 1)[-1] if isinstance(p, str) else "—",
+                      f"{r['step_speedup']:.2f}x" if pd.notna(r["step_speedup"]) else "—"]
+        if "speedup" in out:
+            cells.append(f"{r['speedup']:.2f}x" if pd.notna(r["speedup"]) else "—")
+        cells.append(f"{r['run_cv']:.1%}" if pd.notna(r["run_cv"]) else "—")
         lines.append("| " + " | ".join(cells) + " |")
+    return "\n".join(lines)
+
+
+def same_settings(suite: str, stage: str) -> str | None:
+    """The config in the suite whose resolved settings equal `stage`'s (same config_hash), if any."""
+    path = ROOT / "configs" / f"{stage}.toml"
+    if not path.exists():
+        return None
+    h = config_hash(load(path))
+    df = pd.read_csv(RESULTS / "raw" / f"{suite}.csv", usecols=["config_file", "config_hash"])
+    hits = df.loc[df["config_hash"] == h, "config_file"]
+    return config_name(hits.iloc[0]) if len(hits) else None
+
+
+def stage_report(suite: str, stage: str) -> str:
+    """One stage against the stage before it, ASCII-only markdown (no file written)."""
+    path = RESULTS / "raw" / f"{suite}.csv"
+    if not path.exists():
+        return f"{stage}: not measured yet (no results/raw/{suite}.csv; RUNBOOK section 3)."
+    out = compute(suite)
+    note = ""
+    if stage not in out.index:
+        # a pointer config (final.toml) has the settings of a stage in the suite: same config_hash, same runs
+        twin = same_settings(suite, stage)
+        if not twin:
+            return f"{stage}: not measured in suite {suite} yet (RUNBOOK section 3)."
+        note = f"`{stage}` has exactly the settings of `{twin}`: these are its runs."
+        stage = twin
+    r = out.loc[stage]
+
+    def thr(x, name):
+        cv = f"{x['run_cv']:.1%}" if pd.notna(x["run_cv"]) else "n/a"
+        s = f"{x['samples_per_s']:.1f} ({int(x['runs'])} runs, cv {cv})"
+        if "useful_tokens_per_s" in out and pd.notna(x.get("useful_tokens_per_s")):
+            s += f", {x['useful_tokens_per_s']:,.0f} useful tokens/s"
+        return f"`{name}` {s}"
+
+    lines = [f"Suite `{suite}`, median samples/s over the repeats (valid timing, not a profiled run):", ""]
+    if note:
+        lines += [note, ""]
+    lines.append(f"- this stage: {thr(r, stage)}")
+    p = r["previous"]
+    if isinstance(p, str):
+        lines.append(f"- previous:   {thr(out.loc[p], p)}")
+        step = r["step_speedup"]
+        verdict = "within run-to-run noise (no measurable change)" if within_noise(
+            step, [r["run_cv"], out.loc[p, "run_cv"]]) else "measurable"
+        lines.append(f"- **step x {step:.2f}** ({(step - 1):+.1%}): {verdict}")
+    else:
+        older = ancestors(stage)
+        lines.append("- previous:   " + (f"none measured yet (`{older[0]}` is not in `{suite}`)" if older
+                                       else "none (stage 0)"))
+    if "speedup" in out and pd.notna(r.get("speedup")) and not stage.endswith("/baseline"):
+        lines.append(f"- vs baseline: x {r['speedup']:.2f}")
     return "\n".join(lines)
 
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--suite", required=True)
-    ap.add_argument("--baseline", nargs="*", default=None, help="one config per model, e.g. resnet50/baseline")
+    ap.add_argument("--suite", default="stages", help="results/raw/<suite>.csv (default: stages)")
+    ap.add_argument("--baseline", nargs="*", default=None,
+                    help="one config per model (default: <model>/baseline for every model in the suite)")
+    ap.add_argument("--stage", default=None, help="only this stage vs the one before it, e.g. resnet50/stage1a_workers")
     args = ap.parse_args()
+    if args.stage:
+        print(stage_report(args.suite, args.stage.removeprefix("configs/").removesuffix(".toml")))
+        return
     print(to_markdown(summarize(args.suite, args.baseline)))
 
 

@@ -27,10 +27,16 @@ class StepTimer:
     def __init__(self) -> None:
         self.steps: list[dict] = []
         self._pending: list[tuple[dict, list]] = []
+        self._tick = torch.zeros(1, device="cuda")
 
     def begin_step(self, data_wait_s: float, extra: dict | None = None) -> None:
         self._row = {"data_wait_ms": data_wait_s * 1e3, "host_t": time.perf_counter(), **(extra or {})}
         self._events: list[tuple[str, torch.cuda.Event, torch.cuda.Event]] = []
+        # A one-element kernel before the step's first event. When the stream's last operation was the previous
+        # step's loss.item() copy (device-to-host), a timing event recorded now queues behind the next batch's
+        # side-stream H2D copy and the step's kernels wait for it: no copy/compute overlap while timing (measured
+        # on this laptop, 2026-11-14; docs/plan/2026-11-14-stream-prefetcher-wait-order.md). ~10 us per step.
+        self._tick.add_(1)
         self._step_start = torch.cuda.Event(enable_timing=True)
         self._step_start.record()
 

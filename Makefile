@@ -148,7 +148,7 @@ max-batch:
 smoke-configs:
 	$(PY) -m tools.smoke_configs $(if $(ONLY),--only $(ONLY)) $(if $(SKIP_CONVERGE),--skip-converge) $(if $(KEEP),--keep) $(if $(TIMEOUT),--timeout $(TIMEOUT)) $(ARGS)
 
-## check-pipelines   Data-pipeline correctness checks (run before the step2_data suite, RUNBOOK section 3).
+## check-pipelines   Data-pipeline correctness checks (run before timing the data stages, RUNBOOK section 3).
 ##   usage: make check-pipelines
 check-pipelines:
 	$(PY) -m tools.check_pipelines $(ARGS)
@@ -160,12 +160,13 @@ check-pipelines:
 bench-one:
 	$(PY) -m hpc.train --config "$(CONFIG)" --mode bench --suite $(or $(SUITE),adhoc) $(if $(REPEAT),--repeat $(REPEAT)) $(if $(SET),--set $(SET)) $(_FORCE) $(ARGS)
 
-## suite             Run a suite (configs/suites/<SUITE>.toml), interleaved repeats, resumable.
-##   params: SUITE=step2_data|step3_compute|final|final_matrix (required), REPEATS=N, DRY_RUN=1, FORCE=1
-##   usage:  make suite SUITE=step2_data DRY_RUN=1
+## suite             Run a suite (configs/suites/<SUITE>.toml), interleaved repeats, resumable (done runs are skipped).
+##   params: SUITE=stages|final_matrix (required), ONLY="resnet50/stage1a_workers" (config substrings: time one stage),
+##           REPEATS=N, DRY_RUN=1, FORCE=1
+##   usage:  make suite SUITE=stages ONLY=resnet50/stage1b_prefetch DRY_RUN=1
 suite:
-	$(if $(SUITE),,$(error SUITE is required, e.g. make suite SUITE=step2_data))
-	$(PY) -m hpc.bench --suite $(SUITE) $(if $(REPEATS),--repeats $(REPEATS)) $(if $(DRY_RUN),--dry-run) $(_FORCE) $(ARGS)
+	$(if $(SUITE),,$(error SUITE is required, e.g. make suite SUITE=stages ONLY=resnet50/stage1a_workers))
+	$(PY) -m hpc.bench --suite $(SUITE) $(if $(ONLY),--only $(ONLY)) $(if $(REPEATS),--repeats $(REPEATS)) $(if $(DRY_RUN),--dry-run) $(_FORCE) $(ARGS)
 
 ## converge          Convergence run with an LR schedule -> results/raw/converge.csv.
 ##   params: MODEL / STAGE / CONFIG, EPOCHS (default 5 resnet50, 3 bert), SEED=0, EVAL_SUBSET=5000 (0 = full),
@@ -177,9 +178,9 @@ converge:
 ## ===== Results ==============================================================================
 ## query             Per-run rows + mean/spread per config from results/raw/<SUITE>.csv.
 ##   params: SUITE (required), FILTER="resnet50/ bert/" (config substrings, OR), COLS="col1 col2", SUMMARY=1
-##   usage:  make query SUITE=step2_data FILTER=resnet50/ SUMMARY=1
+##   usage:  make query SUITE=stages FILTER=resnet50/ SUMMARY=1
 query:
-	$(if $(SUITE),,$(error SUITE is required, e.g. make query SUITE=step2_data))
+	$(if $(SUITE),,$(error SUITE is required, e.g. make query SUITE=stages))
 	$(PY) -m tools.query_results --suite $(SUITE) $(if $(FILTER),--config $(FILTER)) $(if $(COLS),--cols $(COLS)) $(if $(SUMMARY),--summary) $(ARGS)
 
 ## query-list        List the result CSVs.
@@ -189,17 +190,17 @@ query-list:
 
 ## query-cols        List the columns of a suite CSV, optionally filtered by a substring.
 ##   params: SUITE (required), MATCH=<substring>
-##   usage:  make query-cols SUITE=final MATCH=clock
+##   usage:  make query-cols SUITE=stages MATCH=clock
 query-cols:
-	$(if $(SUITE),,$(error SUITE is required, e.g. make query-cols SUITE=final))
+	$(if $(SUITE),,$(error SUITE is required, e.g. make query-cols SUITE=stages))
 	$(PY) -m tools.query_results --suite $(SUITE) --list-cols $(MATCH)
 
-## tables            Summary table + speedup per model for a suite -> results/summary/.
-##   params: SUITE (required), BASELINE="resnet50/baseline bert/baseline" (one config per model)
-##   usage:  make tables SUITE=step3_compute BASELINE="resnet50/stage2b_shards bert/stage2a_pretokenized"
+## tables            Summary table + speedup per model for a suite -> results/summary/; with STAGE, only that stage's
+##                   step x over the stage it inherits (analysis.tables --stage <MODEL>/<STAGE>).
+##   params: SUITE=stages (default) | final_matrix, STAGE=stage1a_workers, MODEL, BASELINE="resnet50/baseline bert/baseline"
+##   usage:  make tables STAGE=stage1b_prefetch
 tables:
-	$(if $(SUITE),,$(error SUITE is required, e.g. make tables SUITE=final))
-	$(PY) -m analysis.tables --suite $(SUITE) --baseline $(or $(BASELINE),resnet50/baseline bert/baseline) $(ARGS)
+	$(PY) -m analysis.tables --suite $(or $(SUITE),stages) $(if $(filter command line,$(origin STAGE)),--stage $(MODEL)/$(STAGE),$(if $(BASELINE),--baseline $(BASELINE))) $(ARGS)
 
 ## plots             Render figures; missing data is skipped.
 ##   params: GROUPS="machine step1 data final" (default: all groups)
@@ -209,13 +210,14 @@ plots:
 
 ## ===== Profiling (tools\capture.bat; read the results in the Nsight GUI, see docs/GUIDE_*.md) =====
 ## capture           Generic profiling capture for one stage -> results/profiles/<stage>/<model>/<tool>/<stamp>/.
-##   params: TOOL=nsys|ncu|pyspy|cold|recompiles|summary (required), MODEL, STAGE, KERNELS=a,b,c (ncu),
+##   params: TOOL=nsys|ncu|pyspy|cold|recompiles|summary|compare (required), MODEL, STAGE, KERNELS=a,b,c (ncu),
+##           AGAINST=<stage> (nsys/compare: the capture to compare with; default the nearest ancestor),
 ##           STEPS, WARMUP_S, SECONDS=30 / REPEATS=3 / CAP_SUITE (cold), RAMMAP=<path to RAMMap.exe> (cold),
 ##           PROFILE_PATH (summary), NO_WARM_CACHE=1, DRY_RUN=1, FORCE=1
 ##   usage:  make capture TOOL=nsys MODEL=bert STAGE=stage3c_bf16
 capture:
 	$(if $(TOOL),,$(error TOOL is required, e.g. make capture TOOL=nsys))
-	tools\capture.bat -Tool $(TOOL) -Model $(MODEL) $(if $(filter summary,$(TOOL)),,-Stage $(STAGE)) $(if $(KERNELS),-Kernels $(KERNELS)) $(if $(STEPS),-Steps $(STEPS)) $(if $(WARMUP_S),-WarmupS $(WARMUP_S)) $(if $(SECONDS),-Seconds $(SECONDS)) $(if $(REPEATS),-Repeats $(REPEATS)) $(if $(CAP_SUITE),-Suite $(CAP_SUITE)) $(if $(RAMMAP),-RamMap "$(RAMMAP)") $(if $(PROFILE_PATH),-Path "$(PROFILE_PATH)") $(if $(NO_WARM_CACHE),-NoWarmCache) $(if $(DRY_RUN),-DryRun) $(if $(FORCE),-Force) $(ARGS)
+	tools\capture.bat -Tool $(TOOL) -Model $(MODEL) $(if $(filter summary,$(TOOL)),,-Stage $(STAGE)) $(if $(KERNELS),-Kernels $(KERNELS)) $(if $(STEPS),-Steps $(STEPS)) $(if $(WARMUP_S),-WarmupS $(WARMUP_S)) $(if $(SECONDS),-Seconds $(SECONDS)) $(if $(REPEATS),-Repeats $(REPEATS)) $(if $(CAP_SUITE),-Suite $(CAP_SUITE)) $(if $(AGAINST),-Against $(AGAINST)) $(if $(RAMMAP),-RamMap "$(RAMMAP)") $(if $(PROFILE_PATH),-Path "$(PROFILE_PATH)") $(if $(NO_WARM_CACHE),-NoWarmCache) $(if $(DRY_RUN),-DryRun) $(if $(FORCE),-Force) $(ARGS)
 
 ## nsys              Nsight Systems timeline of a stage.
 ##   params: MODEL, STAGE, STEPS=20, WARMUP_S=45, DRY_RUN=1

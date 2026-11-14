@@ -1,0 +1,3 @@
+config,config_file,git_sha,preflight_failures,timestamp,num_workers,persistent_workers,epoch1_first_batch_s,epoch2_first_batch_s,epoch3_first_batch_s
+baseline,configs/resnet50/baseline.toml,158eb5a,,2026-11-10T16:41:21,8,False,22.01889479998499,26.978924500057474,23.09323940007016
+baseline,configs/resnet50/baseline.toml,158eb5a,,2026-11-10T16:41:21,8,True,22.461150099989027,0.3254482999909669,0.348556499928236

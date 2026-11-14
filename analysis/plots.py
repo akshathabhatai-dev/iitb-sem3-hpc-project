@@ -304,8 +304,8 @@ def _suite_order(suite: str) -> list[str]:
 
 def fig_waterfall(model: str) -> None:
     """Cumulative ladder: median throughput per rung, speedup vs baseline annotated."""
-    df = pd.read_csv(RESULTS / "raw" / "final.csv")
-    order = [c for c in _suite_order("final") if f"/{model}/" in c]
+    df = pd.read_csv(RESULTS / "raw" / "stages.csv", low_memory=False)
+    order = [c for c in _suite_order("stages") if f"/{model}/" in c]
     med = df.groupby("config_file")["samples_per_s"].median().reindex(order).dropna()
     base = med.iloc[0]
     fig, ax = plt.subplots(figsize=(7.2, 3.8))
@@ -355,16 +355,18 @@ def fig_matrix() -> None:
 
 
 def fig_stall_before_after(model: str) -> None:
-    df = pd.read_csv(RESULTS / "raw" / "final.csv")
+    from hpc.config import ancestors
+    df = pd.read_csv(RESULTS / "raw" / "stages.csv", low_memory=False)
     df = df[df["run.model"] == model]
-    fig_step_breakdown(df, {"baseline": "baseline (naive)", "final": "final (all optimisations)"},
+    last = ancestors(f"{model}/final")[0].split("/", 1)[1]  # final.toml only points at the last stage
+    fig_step_breakdown(df, {"baseline": "baseline (naive)", last: f"final = {last} (all optimisations)"},
                        f"final_breakdown_{model}", f"{model}: where each step goes, before vs after")
 
 
 def fig_variance() -> None:
     """Run-to-run spread: each repeat's throughput relative to its config's median."""
-    df = pd.read_csv(RESULTS / "raw" / "final.csv")
-    order = _suite_order("final")
+    df = pd.read_csv(RESULTS / "raw" / "stages.csv", low_memory=False)
+    order = _suite_order("stages")
     df["rel"] = df["samples_per_s"] / df.groupby("config_file")["samples_per_s"].transform("median")
     present = [c for c in order if c in set(df["config_file"])]
     fig, ax = plt.subplots(figsize=(7.2, 3.4))
@@ -375,7 +377,7 @@ def fig_variance() -> None:
     ax.set_xticks(range(len(present)), [c.replace("configs/", "").replace(".toml", "") for c in present],
                   rotation=30, ha="right")
     ax.set_ylabel("% from config median")
-    ax.set_title("Repeat-to-repeat variation (5 interleaved repeats per config)", loc="left")
+    ax.set_title("Repeat-to-repeat variation (5 repeats per config)", loc="left")
     save(fig, "final_variance")
 
 

@@ -1,5 +1,9 @@
-# Stage 1a (Data loading): DataLoader worker processes (count provisional until the loader sweep
-# sets the knee) + persistent workers (Windows spawns workers; re-spawning each epoch is costly).
+# Stage 1a (Data loading): DataLoader worker processes + persistent workers (Windows spawns workers;
+# re-spawning each epoch is costly). Count set by the 2026-11-10 loader sweep (RUNBOOK 2.1): 8 workers
+# supply 1546 img/s from JPEG files (14x the FP32 GPU demand of ~110 img/s) and 4859 img/s from shards
+# (~10x the ~450 img/s expected at the end of the ladder), at the end of the efficient part of the curve
+# (71 % parallel efficiency; beyond 8 the workers land on E-cores). Persistent workers: the epoch-2
+# first batch takes 0.33 s instead of 27 s.
 inherits = "baseline.toml"
 
 [data]

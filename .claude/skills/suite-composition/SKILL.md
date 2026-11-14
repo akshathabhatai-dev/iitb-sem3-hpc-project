@@ -6,14 +6,24 @@ description: Use when writing or editing a benchmark suite or reasoning about wh
 # Suites
 
 A suite is `configs/suites/<name>.toml`, run with `uv run python -m hpc.bench --suite <name>` (flags: `--repeats N`
-overrides the file, `--dry-run`, `--force` dev only). Rows go to `results/raw/<name>.csv`; the suite name is the CSV name.
+overrides the file, `--only SUBSTR ...` keeps the configs whose path contains one of them, `--dry-run`, `--force` dev
+only). Rows go to `results/raw/<name>.csv`; the suite name is the CSV name.
+
+Two suites exist:
+- `stages`: every stage toml of both models in ladder order (each right after the stage it inherits), 5 repeats. It is
+  timed one stage at a time with `--only <model>/<stage>` while working through the guides, or all at once (interleaved)
+  without. `final.toml` stays out: it equals the last stage (same hash). A new stage goes in at its ladder position.
+- `final_matrix`: inline compositions (loader level x compute level) plus the GPU-demand rows, 3 repeats.
+
+`analysis.tables` compares each config with the nearest stage it inherits **in the same suite** (`step x`), so a stage's
+parent must be in the suite for its speedup to mean "this one change".
 
 ## Fields (all read by hpc/bench.py)
 
 | Field | Default | Meaning |
 |---|---|---|
 | `configs` | required | list of config paths from the repo root, or inline compositions |
-| `repeats` | 3 | headline suites use 5 (`final`) |
+| `repeats` | 3 | `stages` uses 5 |
 | `warm_cache` | false | run `tools.warm_cache` once first (reads Food-101 JPEGs + shards into RAM); true in every current suite |
 | `cooldown_temp_c` | 60 | before each run, wait until GPU temp <= this ... |
 | `cooldown_max_s` | 60 | ... for at most this long (current suites: 80 C / 60 s, a safety gate only) |
