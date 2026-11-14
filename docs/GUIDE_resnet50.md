@@ -94,7 +94,7 @@ directly; it also means the commands are the same in cmd and in PowerShell.
 | `tools\capture.bat -Stage baseline -Tool pyspy` | py-spy flamegraph of a running training (§8) |
 | `tools\capture.bat -Stage baseline -Tool cold -RamMap "D:\Software\RAMMap\RAMMap.exe"` | cold-cache **benchmark**, elevated window only (§7b) |
 | `tools\capture.bat -Tool summary -Path <capture folder>` | prints the numbers of an existing nsys or ncu capture again |
-| `tools\capture.bat -Stage stage1a_workers -Tool compare` | prints "Before -> after" for the stage's latest nsys capture: its speedup from the suite, and its profile next to the nearest earlier stage with an nsys capture (no profiling) |
+| `tools\capture.bat -Stage stage1a_workers -Tool compare` | prints "Before -> after" for the stage's latest nsys capture: its speedup from the suite, and its profile next to the nearest earlier stage with an nsys capture (no profiling), and saves it as `compare.md` in that capture folder (`compare_vs_<stage>.md` with `-Against`) |
 | `tools\capture.bat -Stage final -Tool compare -Against baseline` | the same against a stage of your choice: here, the whole ladder |
 | add `-DryRun` | prints every command it would run, runs nothing |
 

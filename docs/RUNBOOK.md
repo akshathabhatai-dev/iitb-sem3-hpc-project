@@ -176,10 +176,11 @@ uv run python -m tools.query_results --suite step1_replay --config resnet50/r0_n
 ```
 They should agree within ~2–3 %. If not, find out why before going on (power mode, background load, a cold file cache).
 `analysis.tables --stage` flags a `step x` within twice the run-to-run CV as "within run-to-run noise": report those
-as "no measurable change".
+as "no measurable change". It also writes the comparison to `results/summary/<machine>/stages_<model>_<stage>.md`.
 
 **The whole table**: `uv run python -m analysis.tables` (suite `stages`; columns `previous`, `step x`,
-`vs baseline`, `run_cv`; also writes `results/summary/<machine>/stages.csv`).
+`vs baseline`, `run_cv`; also writes `results/summary/<machine>/stages.md` and `stages.csv`). Every
+`tools.query_results --suite ...` query is likewise saved as `results/summary/<machine>/query_<suite>[_<config>].md`.
 
 Write the **"why ~1.8× and not 2×"** analysis from `stage3b_tf32` → `stage3c_bf16`: its `step x`, the per-phase times
 (`uv run python -m tools.query_results --suite stages --config resnet50/stage3b resnet50/stage3c --cols samples_per_s fwd_ms_mean bwd_ms_mean opt_ms_mean --summary`),
@@ -232,7 +233,8 @@ within ±1 pp of the baseline reference, `results/notes/final.md` written → co
 GUI steps of [GUIDE_resnet50.md](GUIDE_resnet50.md) or [GUIDE_bert.md](GUIDE_bert.md) §4–§5. Every capture gets its
 own time-stamped folder (`results/profiles/<machine>/<stage>/<model>/<tool>/<stamp>/`) with `notes.md`, so repeat as often as
 needed. `-DryRun` shows the commands without running them. `tools\capture.bat -Stage <stage> -Tool compare` re-prints a
-capture's "Before -> after" (e.g. once its suite runs have finished). For an extra timed run of one stage outside a
+capture's "Before -> after" (e.g. once its suite runs have finished) and saves it as `compare.md` in that capture's
+folder (`compare_vs_<stage>.md` with `-Against`). For an extra timed run of one stage outside a
 suite: `uv run python -m hpc.train --config configs/resnet50/final.toml --mode bench --suite variants --repeat 0`.
 
 ## 7. Switching scope

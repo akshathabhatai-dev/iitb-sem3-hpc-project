@@ -35,7 +35,7 @@ Always `tools\capture.bat ...` (works in cmd and PowerShell; the machine blocks 
 | cold-cache benchmark (elevated window, ResNet only) | `tools\capture.bat -Stage <stage> -Tool cold -RamMap "<path>\RAMMap.exe"` |
 | torch.compile recompile count (no profiler) | `tools\capture.bat -Model bert -Stage stage5a_dynamic_pad -Tool recompiles` |
 | re-print numbers of a capture | `tools\capture.bat -Tool summary -Path <capture folder>` (or `-Stage` = its latest nsys) |
-| Before -> after of a stage (no profiler) | `tools\capture.bat -Stage <stage> -Tool compare [-Against <stage>]` |
+| Before -> after of a stage (no profiler; also saved as `compare.md` / `compare_vs_<stage>.md` in the latest nsys capture folder) | `tools\capture.bat -Stage <stage> -Tool compare [-Against <stage>]` |
 
 Parameters (from the `param()` block of capture.ps1): `-Model resnet50|bert` (default resnet50), `-Stage` = file
 stem in `configs\<model>\`, `-Tool nsys|ncu|pyspy|cold|recompiles|summary|compare` (required), `-Against` (compare), `-Kernels`, `-Steps`
