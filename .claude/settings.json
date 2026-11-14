@@ -3,8 +3,8 @@
     "deny": [
       "Read(/data/**)",
       "Read(./.venv/**)",
-      "Read(./results/raw/runs/**)",
-      "Read(./results/raw/runs_smoke/**)",
+      "Read(./results/raw/*/runs/**)",
+      "Read(./results/raw/*/runs_smoke/**)",
       "Read(./results/profiles/**/raw/**)",
       "Read(**/*.nsys-rep)",
       "Read(**/*.ncu-rep)",

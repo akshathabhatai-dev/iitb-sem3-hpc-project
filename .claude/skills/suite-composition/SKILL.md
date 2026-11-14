@@ -7,7 +7,7 @@ description: Use when writing or editing a benchmark suite or reasoning about wh
 
 A suite is `configs/suites/<name>.toml`, run with `uv run python -m hpc.bench --suite <name>` (flags: `--repeats N`
 overrides the file, `--only SUBSTR ...` keeps the configs whose path contains one of them, `--dry-run`, `--force` dev
-only). Rows go to `results/raw/<name>.csv`; the suite name is the CSV name.
+only). Rows go to `results/raw/<machine>/<name>.csv`; the suite name is the CSV name.
 
 Two suites exist:
 - `stages`: every stage toml of both models in ladder order (each right after the stage it inherits), 5 repeats. It is
@@ -42,7 +42,8 @@ stage's data under another's compute; never create overlay files. The row's `con
 ## What re-runs
 
 `config_hash` = SHA-1 of the fully resolved config without `meta` (so not the file name or path). `hpc.bench` skips
-every `(config_hash, repeat)` already in the suite's CSV:
+every `(config_hash, repeat)` already in the suite's CSV **of this machine** (`results/raw/<machine>/`, see
+`hpc/machine.py`; runs measured on another machine never count as done here):
 - renaming or moving a config file keeps its rows (same hash);
 - changing any resolved key re-runs it, including a key changed in a parent: every descendant gets a new hash;
 - a composition and the single file it equals share a hash, so they are the same run;

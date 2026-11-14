@@ -8,7 +8,7 @@ An optimisation that changes what the model sees is not an optimisation. Checks:
   3. shard bytes == pre-resized file bytes for sampled keys; pre-resized short side == 256
   4. BERT: dynamic-padding and bucket batches carry the same unpadded token ids as pad-128,
      with [PAD]/mask=0 beyond each sentence and lengths from the policy
-  5. sample grids (baseline loader vs final loader) -> results/figures/checks/ for a visual check
+  5. sample grids (baseline loader vs final loader) -> results/figures/<machine>/checks/ for a visual check
 Exit code 1 if any assertion fails.
 """
 
@@ -25,6 +25,7 @@ from torchvision.transforms import v2
 from torchvision.utils import save_image
 
 from hpc import DATA, RESULTS
+from hpc.machine import machine_id
 from hpc.config import load
 from hpc.data import text, vision
 
@@ -109,7 +110,7 @@ def bert_padding_preserves_tokens(n: int = 64) -> None:
 
 
 def sample_grids() -> None:
-    out = RESULTS / "figures" / "checks"
+    out = RESULTS / "figures" / machine_id() / "checks"
     out.mkdir(parents=True, exist_ok=True)
     mean = torch.tensor(vision.MEAN).view(1, 3, 1, 1)
     std = torch.tensor(vision.STD).view(1, 3, 1, 1)

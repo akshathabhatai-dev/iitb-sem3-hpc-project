@@ -13,12 +13,13 @@
         tools\capture.bat -Stage baseline -Tool cold -RamMap "D:\Software\RAMMap\RAMMap.exe"
                                                                # elevated window: a cold-cache BENCHMARK, not a profile
         tools\capture.bat -Model bert -Stage stage5a_dynamic_pad -Tool recompiles   # torch.compile recompiles, no profiler
-        tools\capture.bat -Tool summary -Path results\profiles\baseline\resnet50\nsys\20261025-0938
+        tools\capture.bat -Tool summary -Path results\profiles\<machine>\baseline\resnet50\nsys\20261025-0938
         tools\capture.bat -Stage stage1a_workers -Tool compare        # what this stage changed vs the previous one
         tools\capture.bat -Stage final -Tool compare -Against baseline
         tools\capture.bat -Model bert -Stage stage3c_bf16 -Tool nsys
 
-    Each capture gets a new folder results\profiles\<stage>\<model>\<tool>\<yyyyMMdd-HHmm>\ holding raw\ (the
+    Each capture gets a new folder results\profiles\<machine>\<stage>\<model>\<tool>\<yyyyMMdd-HHmm>\ (<machine> is
+    python -m hpc.machine: each machine profiles and compares only its own captures and runs) holding raw\ (the
     reports, git-ignored), the exported CSVs, and notes.md with the numbers filled in. An nsys capture's notes.md
     opens with "Before -> after": the stage's speedup over the stage it inherits (from the stages suite, via
     analysis.tables --stage: valid timing) and its profile numbers next to the nearest earlier stage that has an nsys
@@ -83,6 +84,16 @@ function Get-PyOutput([string]$code) {
     return "$(@($out)[-1])".Trim()
 }
 
+function Get-Machine {
+    # this machine's id (hpc.machine): profiles, suite CSVs and comparisons are kept per machine
+    if (-not $script:Machine) {
+        $out = @(& ".venv\Scripts\python.exe" -m hpc.machine)
+        if ($LASTEXITCODE -ne 0 -or -not $out.Count) { throw "python -m hpc.machine failed" }
+        $script:Machine = "$($out[-1])".Trim()
+    }
+    return $script:Machine
+}
+
 function Initialize-Tools([switch]$Nsys, [switch]$Ncu) {
     $cmd = Get-Command uv -ErrorAction SilentlyContinue
     if ($cmd) { $script:Uv = $cmd.Source }
@@ -114,7 +125,7 @@ function Assert-Stage {
 }
 
 function New-CaptureDir([string]$tool, [switch]$NoRaw) {
-    $dir = "results\profiles\$Stage\$Model\$tool\$(Get-Date -Format yyyyMMdd-HHmm)"
+    $dir = "results\profiles\$(Get-Machine)\$Stage\$Model\$tool\$(Get-Date -Format yyyyMMdd-HHmm)"
     if (Test-Path $dir) { $dir = "$dir$(Get-Date -Format ss)" }   # two captures in the same minute
     $make = "$dir\raw"
     if ($NoRaw) { $make = $dir }
@@ -124,7 +135,7 @@ function New-CaptureDir([string]$tool, [switch]$NoRaw) {
 }
 
 function Get-LatestCapture([string]$tool, [string]$mustHave = "", [string]$stageName = $script:Stage) {
-    $base = "results\profiles\$stageName\$Model\$tool"
+    $base = "results\profiles\$(Get-Machine)\$stageName\$Model\$tool"
     if (-not (Test-Path $base)) { return $null }
     $dirs = Get-ChildItem $base -Directory | Where-Object { $_.Name -notmatch "cold" } | Sort-Object Name
     if ($mustHave) { $dirs = $dirs | Where-Object { Test-Path (Join-Path $_.FullName $mustHave) } }
@@ -179,6 +190,7 @@ function Get-NotesHeader([string]$cache) {
     return @(
         "# $Stage $dot $Model $dot $Tool $dot $(Get-Date -Format 'yyyy-MM-dd HH:mm')",
         "",
+        "- machine: $(Get-Machine)",
         "- commit: $(Get-CommitText)",
         "- pre-flight: $gate",
         "- cache: $cache",
@@ -559,10 +571,10 @@ function Invoke-Cold {
     }
     if (-not (Test-Path $RamMap) -and -not $DryRun) { throw "RAMMap not found at $RamMap (pass -RamMap <path>)" }
     $venvPy = ".venv\Scripts\python.exe"   # nothing profiles this run, so the venv launcher is fine
-    # The data stays in results\raw (suite CSV + runs\<run_id>\, where analysis and query_results read it);
-    # the capture folder only holds notes.md, so the stage's profiles folder lists this run too.
+    # The data stays in results\raw\<machine> (suite CSV + runs\<run_id>\, where analysis and query_results read
+    # it); the capture folder only holds notes.md, so the stage's profiles folder lists this run too.
     $out = New-CaptureDir "cold" -NoRaw
-    Write-Host "cold-cache BENCHMARK: $Repeats repeats of $($script:Cfg) -> results\raw\$suiteName.csv" -ForegroundColor Green
+    Write-Host "cold-cache BENCHMARK: $Repeats repeats of $($script:Cfg) -> results\raw\$(Get-Machine)\$suiteName.csv" -ForegroundColor Green
     $start = Get-Date
     $status = "incomplete (stopped before the last repeat)"
     try {
@@ -593,7 +605,7 @@ function Write-ColdNotes([string]$out, [string]$suiteName, [datetime]$start, [st
     if ($DryRun) { return }
     $table = @(& $venvPy @t)   # a markdown table: printed here and pasted into notes.md as is
     $table | Out-Host
-    $runs = @(Get-ChildItem "results\raw\runs" -Directory -Filter "$Stage-r*" -ErrorAction SilentlyContinue |
+    $runs = @(Get-ChildItem "results\raw\$(Get-Machine)\runs" -Directory -Filter "$Stage-r*" -ErrorAction SilentlyContinue |
               Where-Object { $_.CreationTime -ge $start } | Sort-Object Name | ForEach-Object { $_.Name })
     $summary = @(& $venvPy @q)
     $dot = [char]0x00B7   # this file is read as ANSI by PowerShell 5.1, so no literal non-ASCII characters
@@ -602,16 +614,17 @@ function Write-ColdNotes([string]$out, [string]$suiteName, [datetime]$start, [st
     $notes = @(
         "# $Stage $dot $Model $dot cold $dot $(Get-Date -Format 'yyyy-MM-dd HH:mm')",
         "",
-        "Cold-cache BENCHMARK (timing, not a profile). The data is in ``results/raw/$suiteName.csv``; this file only points to it.",
+        "Cold-cache BENCHMARK (timing, not a profile). The data is in ``results/raw/$(Get-Machine)/$suiteName.csv``; this file only points to it.",
         "",
+        "- machine: $(Get-Machine)",
         "- commit: $(Get-CommitText)",
         "- pre-flight: $gate",
         "- status: $status",
         "- command: ``$(Get-CommandText)``",
         "- before each repeat: ``$RamMap -AcceptEula -Et`` (Empty Standby List), 5 s pause, then ``hpc.train --mode bench --set run.cache_state=cold``",
-        "- suite: ``$suiteName`` -> ``results/raw/$suiteName.csv``",
+        "- suite: ``$suiteName`` -> ``results/raw/$(Get-Machine)/$suiteName.csv``",
         "",
-        "## Runs (``results/raw/runs/<run_id>/``)",
+        "## Runs (``results/raw/$(Get-Machine)/runs/<run_id>/``)",
         ""
     )
     if ($runs.Count -eq 0) { $notes += "- none found" } else { $notes += @($runs | ForEach-Object { "- ``$_``" }) }

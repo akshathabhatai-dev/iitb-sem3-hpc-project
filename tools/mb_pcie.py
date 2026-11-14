@@ -6,7 +6,7 @@ Applies the Lec 14 message-cost model t(n) = alpha + n / B to the PCIe link
 (Gen4 x8 here, 15.75 GB/s theoretical per direction). In a single-GPU training
 job this link is the "communication" path every input batch crosses.
 
-Outputs: results/raw/machine_pcie.csv, results/machine/ceilings.json ("pcie")
+Outputs: results/raw/<machine>/machine_pcie.csv, results/machine/<machine>/ceilings.json ("pcie")
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ import argparse
 import numpy as np
 import torch
 
-from hpc import RESULTS
+from hpc.machine import machine_dir, raw_dir
 from hpc.env import fingerprint, preflight
 from hpc.results import append_rows, update_json
 
@@ -60,7 +60,7 @@ def main() -> None:
         print(f"{nbytes:>11,d} B  " + "  ".join(
             f"{r['direction']}{'-pin' if r['pinned'] else '-page'} {r['gbps']:6.2f} GB/s"
             for r in rows[-4:]), flush=True)
-    append_rows(RESULTS / "raw" / "machine_pcie.csv", rows)
+    append_rows(raw_dir() / "machine_pcie.csv", rows)
 
     fits = {}
     for direction in ("h2d", "d2h"):
@@ -76,7 +76,7 @@ def main() -> None:
             fits[key] = {"alpha_us": alpha * 1e6, "bandwidth_gbps": 1 / beta / 1e9,
                          "peak_measured_gbps": max(r["gbps"] for r in sel)}
             print(f"{key:15s} alpha = {alpha * 1e6:6.1f} us   B = {1 / beta / 1e9:5.2f} GB/s")
-    update_json(RESULTS / "machine" / "ceilings.json",
+    update_json(machine_dir() / "ceilings.json",
                 {"pcie": {"measured": fp["timestamp"], "theoretical_gbps": 15.75,
                           "preflight_failures": pre["preflight_failures"], **fits}})
 

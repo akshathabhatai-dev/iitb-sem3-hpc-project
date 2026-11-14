@@ -10,7 +10,8 @@ stage without editing it.
 Configs are interleaved round-robin (A B C A B C ...) so slow thermal drift is
 spread evenly across configs. Each run is a fresh process (no allocator or
 compile-cache state carried between configs). (config hash, repeat) pairs already in
-results/raw/<suite>.csv are skipped, so an interrupted overnight run resumes.
+results/raw/<machine>/<suite>.csv are skipped, so an interrupted overnight run resumes. The file is this
+machine's (hpc.machine): runs measured on another machine never count as done here.
 """
 
 from __future__ import annotations
@@ -23,7 +24,8 @@ import tomllib
 
 import pandas as pd
 
-from hpc import RESULTS, ROOT
+from hpc import ROOT
+from hpc.machine import machine_id, raw_dir
 from hpc.config import config_hash, load
 from hpc.telemetry import nvml_handle, read_gpu
 
@@ -38,9 +40,9 @@ def cooldown(max_temp: float, max_s: float) -> float:
 
 
 def done_pairs(suite: str) -> set[tuple[str, int]]:
-    """(config hash, repeat) pairs already measured. Keyed by settings, not file name, so renaming
-    or moving a config keeps its rows, while editing an unmeasured config's keys re-runs it."""
-    path = RESULTS / "raw" / f"{suite}.csv"
+    """(config hash, repeat) pairs already measured on this machine. Keyed by settings, not file name, so
+    renaming or moving a config keeps its rows, while editing an unmeasured config's keys re-runs it."""
+    path = raw_dir() / f"{suite}.csv"
     if not path.exists():
         return set()
     df = pd.read_csv(path, usecols=["config_hash", "repeat"])
@@ -69,9 +71,10 @@ def main() -> None:
     hashes = {c: config_hash(load(c)) for c in configs}
     done = done_pairs(args.suite)
     plan = [(r, c) for r in range(repeats) for c in configs if (hashes[c], r) not in done]
+    print(f"machine {machine_id()}: results in {raw_dir().relative_to(ROOT).as_posix()}/")
     print(f"suite {args.suite}: {len(configs)} configs x {repeats} repeats, "
           f"{len(plan)} runs to go ({len(configs) * repeats - len(plan)} already done)")
-    if args.dry_run:
+    if args.dry_run or not plan:
         for r, c in plan:
             print(f"  r{r}  {c}")
         return

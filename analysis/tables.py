@@ -4,7 +4,9 @@
     uv run python -m analysis.tables --suite final_matrix
     uv run python -m analysis.tables --stage resnet50/stage1a_workers   # one stage vs the one before it
 
-Prints a markdown table and writes results/summary/<suite>.csv. Per config:
+Reads this machine's results/raw/<machine>/<suite>.csv (hpc.machine), so every comparison is between runs of
+one machine; --machine <id> reads another machine's. Prints a markdown table and writes
+results/summary/<machine>/<suite>.csv. Per config:
     vs baseline   median samples/s / that of its model's baseline (default <model>/baseline; --baseline overrides)
     previous      the nearest stage it inherits from that is in the same suite (hpc.config.ancestors)
     step x        median samples/s / that of `previous`: what this one config change bought
@@ -15,10 +17,12 @@ writes nothing. A step smaller than twice the larger run-to-run CV is flagged as
 from __future__ import annotations
 
 import argparse
+import os
 
 import pandas as pd
 
-from hpc import RESULTS, ROOT
+from hpc import ROOT
+from hpc.machine import known_machines, machine_id, raw_dir, summary_dir
 from hpc.config import ancestors, config_hash, load
 
 COLUMNS = {  # source column -> (header, format)
@@ -43,7 +47,7 @@ def config_name(config_file: str) -> str:
 
 
 def compute(suite: str, baselines: list[str] | None = None) -> pd.DataFrame:
-    df = pd.read_csv(RESULTS / "raw" / f"{suite}.csv", low_memory=False)
+    df = pd.read_csv(raw_dir() / f"{suite}.csv", low_memory=False)
     # identity = config file (names like s0_synthetic_gpu repeat across models)
     df["config"] = df["config_file"].map(config_name)
     g = df.groupby("config", sort=False)
@@ -73,8 +77,8 @@ def compute(suite: str, baselines: list[str] | None = None) -> pd.DataFrame:
 
 def summarize(suite: str, baselines: list[str] | None = None) -> pd.DataFrame:
     out = compute(suite, baselines)
-    (RESULTS / "summary").mkdir(parents=True, exist_ok=True)
-    out.to_csv(RESULTS / "summary" / f"{suite}.csv")
+    summary_dir().mkdir(parents=True, exist_ok=True)
+    out.to_csv(summary_dir() / f"{suite}.csv")
     return out
 
 
@@ -111,23 +115,26 @@ def same_settings(suite: str, stage: str) -> str | None:
     if not path.exists():
         return None
     h = config_hash(load(path))
-    df = pd.read_csv(RESULTS / "raw" / f"{suite}.csv", usecols=["config_file", "config_hash"])
+    df = pd.read_csv(raw_dir() / f"{suite}.csv", usecols=["config_file", "config_hash"])
     hits = df.loc[df["config_hash"] == h, "config_file"]
     return config_name(hits.iloc[0]) if len(hits) else None
 
 
 def stage_report(suite: str, stage: str) -> str:
     """One stage against the stage before it, ASCII-only markdown (no file written)."""
-    path = RESULTS / "raw" / f"{suite}.csv"
+    path = raw_dir() / f"{suite}.csv"
     if not path.exists():
-        return f"{stage}: not measured yet (no results/raw/{suite}.csv; RUNBOOK section 3)."
+        others = [m for m in known_machines() if m != machine_id()]
+        hint = f" Other machines with results: {', '.join(others)} (--machine)." if others else ""
+        return (f"{stage}: not measured on machine {machine_id()} yet "
+                f"(no results/raw/{machine_id()}/{suite}.csv; RUNBOOK section 3).{hint}")
     out = compute(suite)
     note = ""
     if stage not in out.index:
         # a pointer config (final.toml) has the settings of a stage in the suite: same config_hash, same runs
         twin = same_settings(suite, stage)
         if not twin:
-            return f"{stage}: not measured in suite {suite} yet (RUNBOOK section 3)."
+            return f"{stage}: not measured in suite {suite} on machine {machine_id()} yet (RUNBOOK section 3)."
         note = f"`{stage}` has exactly the settings of `{twin}`: these are its runs."
         stage = twin
     r = out.loc[stage]
@@ -139,7 +146,8 @@ def stage_report(suite: str, stage: str) -> str:
             s += f", {x['useful_tokens_per_s']:,.0f} useful tokens/s"
         return f"`{name}` {s}"
 
-    lines = [f"Suite `{suite}`, median samples/s over the repeats (valid timing, not a profiled run):", ""]
+    lines = [f"Suite `{suite}` on machine `{machine_id()}`, median samples/s over the repeats "
+             "(valid timing, not a profiled run):", ""]
     if note:
         lines += [note, ""]
     lines.append(f"- this stage: {thr(r, stage)}")
@@ -161,11 +169,15 @@ def stage_report(suite: str, stage: str) -> str:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--suite", default="stages", help="results/raw/<suite>.csv (default: stages)")
+    ap.add_argument("--suite", default="stages", help="results/raw/<machine>/<suite>.csv (default: stages)")
+    ap.add_argument("--machine", default=None, help="another machine's results (default: this machine)")
     ap.add_argument("--baseline", nargs="*", default=None,
                     help="one config per model (default: <model>/baseline for every model in the suite)")
     ap.add_argument("--stage", default=None, help="only this stage vs the one before it, e.g. resnet50/stage1a_workers")
     args = ap.parse_args()
+    if args.machine:
+        os.environ["HPC_MACHINE"] = args.machine
+        machine_id.cache_clear()
     if args.stage:
         print(stage_report(args.suite, args.stage.removeprefix("configs/").removesuffix(".toml")))
         return

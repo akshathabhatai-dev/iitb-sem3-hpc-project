@@ -8,7 +8,7 @@ dynamic padding to a multiple of 8, and length buckets 16/32/64/128. Reports the
 fraction of computed tokens that are [PAD] -- compute spent on nothing -- and the
 number of distinct shapes (which matters for torch.compile / CUDA graphs).
 
-Outputs: results/raw/padding.csv, results/raw/padding_lengths.csv
+Outputs: results/raw/<machine>/padding.csv, results/raw/<machine>/padding_lengths.csv
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ import random
 
 import numpy as np
 
-from hpc import RESULTS
+from hpc.machine import raw_dir
 from hpc.data.text import LengthBucketSampler, PadCollate, _split, _tokenizer
 from hpc.results import append_rows
 
@@ -63,9 +63,9 @@ def main() -> None:
     for r in rows:
         print(f"{r['policy']:22s} padded {r['padded_frac']:5.1%}  compute vs pad-128 {r['compute_vs_pad128']:5.1%}  "
               f"mean length {r['mean_padded_len']:5.1f}  shapes {r['distinct_shapes']}")
-    append_rows(RESULTS / "raw" / "padding.csv", rows)
+    append_rows(raw_dir() / "padding.csv", rows)
     hist = np.bincount(lengths, minlength=MAX_LEN + 1)
-    append_rows(RESULTS / "raw" / "padding_lengths.csv",
+    append_rows(raw_dir() / "padding_lengths.csv",
                 [{"tokens": i, "sentences": int(c)} for i, c in enumerate(hist) if c])
 
 

@@ -1,8 +1,10 @@
 """Environment fingerprint, pre-flight gate and Day-1 smoke tests.
 
-    uv run python -m hpc.env --check            # smoke tests -> results/machine/smoke.json
+    uv run python -m hpc.env --check            # smoke tests -> results/machine/<machine>/smoke.json
     uv run python -m hpc.env --preflight        # show the gate verdict
-    uv run python -m hpc.env --record-reference # store power limit/mode as the benchmark reference
+    uv run python -m hpc.env --record-reference # store power limit/mode as this machine's benchmark reference
+
+The reference, ceilings and smoke results are per machine (hpc.machine): a new machine records its own.
 """
 
 from __future__ import annotations
@@ -21,10 +23,13 @@ from pathlib import Path
 
 import psutil
 
-from hpc import RESULTS, ROOT
+from hpc import ROOT
+from hpc.machine import cpu_name, machine_dir, machine_id
 
-MACHINE = RESULTS / "machine"
-REFERENCE_FILE = MACHINE / "reference.json"
+
+def reference_file() -> Path:
+    return machine_dir() / "reference.json"
+
 
 _OVERLAYS = {
     "961cc777-2547-4f9d-8174-7d86181b8a7a": "best_power_efficiency",
@@ -40,6 +45,9 @@ class PreflightError(RuntimeError):
 # ---------------------------------------------------------------- host state
 
 def on_ac_power() -> bool | None:
+    if sys.platform != "win32":
+        bat = psutil.sensors_battery()
+        return True if bat is None else bool(bat.power_plugged)  # no battery: a desktop, always on mains
     class SYSTEM_POWER_STATUS(ctypes.Structure):
         _fields_ = [("ACLineStatus", ctypes.c_ubyte), ("BatteryFlag", ctypes.c_ubyte),
                     ("BatteryLifePercent", ctypes.c_ubyte), ("SystemStatusFlag", ctypes.c_ubyte),
@@ -51,7 +59,9 @@ def on_ac_power() -> bool | None:
 
 
 def power_mode() -> str:
-    """Effective Windows power-mode overlay (the Settings > Power mode slider)."""
+    """Effective Windows power-mode overlay (the Settings > Power mode slider); "n/a" on other OSes."""
+    if sys.platform != "win32":
+        return "n/a"
     class GUID(ctypes.Structure):
         _fields_ = [("Data1", ctypes.c_ulong), ("Data2", ctypes.c_ushort),
                     ("Data3", ctypes.c_ushort), ("Data4", ctypes.c_ubyte * 8)]
@@ -64,16 +74,6 @@ def power_mode() -> str:
     d4 = bytes(g.Data4)
     guid = f"{g.Data1:08x}-{g.Data2:04x}-{g.Data3:04x}-{d4[:2].hex()}-{d4[2:].hex()}"
     return _OVERLAYS.get(guid, guid)
-
-
-def cpu_name() -> str:
-    try:
-        import winreg
-        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,
-                            r"HARDWARE\DESCRIPTION\System\CentralProcessor\0") as k:
-            return winreg.QueryValueEx(k, "ProcessorNameString")[0].strip()
-    except OSError:
-        return platform.processor()
 
 
 def git_state() -> dict:
@@ -109,6 +109,7 @@ def fingerprint() -> dict:
         "timestamp": datetime.now().isoformat(timespec="seconds"),
         "python": platform.python_version(),
         "os": platform.platform(),
+        "machine": machine_id(),
         "cpu": cpu_name(),
         "cpu_cores": psutil.cpu_count(logical=False),
         "cpu_threads": psutil.cpu_count(logical=True),
@@ -143,10 +144,13 @@ def preflight(strict: bool = True, require_reference: bool = True) -> dict:
     failures = []
     if snap["ac_power"] is not True:
         failures.append("not on AC power")
-    ref = json.loads(REFERENCE_FILE.read_text()) if REFERENCE_FILE.exists() else None
+    ref_file = reference_file()
+    ref = json.loads(ref_file.read_text()) if ref_file.exists() else None
     if ref is None:
         if require_reference:
-            failures.append(f"no reference recorded ({REFERENCE_FILE.relative_to(ROOT)}); run --record-reference")
+            failures.append(f"no reference recorded for machine {machine_id()} "
+                            f"({ref_file.relative_to(ROOT).as_posix()}); "
+                            "run: uv run python -m hpc.env --record-reference")
     else:
         # Dynamic Boost moves the enforced limit (35-50 W on AC) with CPU load, so it is logged
         # as a telemetry covariate rather than gated; only the battery-level cap is rejected.
@@ -175,10 +179,11 @@ def record_reference(sample_s: float = 20) -> dict:
         time.sleep(0.5)
     ref = {"recorded": datetime.now().isoformat(timespec="seconds"), "power_mode": snap["power_mode"],
            "idle_power_limit_range_w": [min(limits), max(limits)],
-           # 30 W is the battery cap seen on this laptop; Dynamic Boost's AC floor is 35 W
-           "min_ac_power_limit_w": 33.0}
-    MACHINE.mkdir(parents=True, exist_ok=True)
-    REFERENCE_FILE.write_text(json.dumps(ref, indent=2))
+           # just under the lowest AC limit seen while idle (Dynamic Boost's AC floor: 35 W on the first
+           # laptop, whose battery cap is 30 W); a lower limit at run time means a battery/eco cap
+           "min_ac_power_limit_w": min(limits) - 2.0}
+    machine_dir().mkdir(parents=True, exist_ok=True)
+    reference_file().write_text(json.dumps(ref, indent=2))
     return ref
 
 
@@ -294,8 +299,8 @@ def run_smoke_tests() -> list[dict]:
         results.append({"test": name, "ok": ok, "seconds": round(time.perf_counter() - t0, 1),
                         "detail": detail})
         print(f"[{'PASS' if ok else 'FAIL'}] {name:20s} {results[-1]['seconds']:6.1f}s  {detail}", flush=True)
-    MACHINE.mkdir(parents=True, exist_ok=True)
-    (MACHINE / "smoke.json").write_text(json.dumps(
+    machine_dir().mkdir(parents=True, exist_ok=True)
+    (machine_dir() / "smoke.json").write_text(json.dumps(
         {"fingerprint": fingerprint(), "preflight": preflight(strict=False, require_reference=False),
          "results": results}, indent=2, default=str))
     return results

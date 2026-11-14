@@ -11,7 +11,7 @@
 2. Epoch-boundary stall: time-to-first-batch of epochs 2-3 with and without persistent
    workers. Windows *spawns* workers, so re-creating them every epoch is expensive.
 
-Outputs: results/raw/loader_supply.csv, results/raw/loader_epoch_stall.csv
+Outputs: results/raw/<machine>/loader_supply.csv, results/raw/<machine>/loader_epoch_stall.csv
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ import time
 
 import psutil
 
-from hpc import RESULTS
+from hpc.machine import raw_dir
 from hpc.config import config_hash, load
 from hpc.data import vision
 from hpc.env import fingerprint, preflight
@@ -89,7 +89,7 @@ def main() -> None:
         rows.append(r)
         print(f"workers={w:2d}  {r['images_per_s']:7.1f} img/s  {r['cpu_core_ms_per_image']:6.1f} CPU-ms/img  "
               f"system CPU {r['system_cpu_pct']:.0f}%", flush=True)
-    append_rows(RESULTS / "raw" / "loader_supply.csv", rows)
+    append_rows(raw_dir() / "loader_supply.csv", rows)
 
     if not args.skip_stall:
         stall = []
@@ -99,7 +99,7 @@ def main() -> None:
                           **{f"epoch{i + 1}_first_batch_s": t for i, t in enumerate(firsts)}})
             print(f"persistent={persistent!s:5s}  first batch per epoch: "
                   + "  ".join(f"{t:.2f}s" for t in firsts), flush=True)
-        append_rows(RESULTS / "raw" / "loader_epoch_stall.csv", stall)
+        append_rows(raw_dir() / "loader_epoch_stall.csv", stall)
 
 
 if __name__ == "__main__":

@@ -7,8 +7,8 @@ from a cool start, logging telemetry at 5 Hz and throughput in 5 s bins. The
 time-to-plateau and the boost -> sustained clock drop set the warmup/cooldown
 constants of the benchmark protocol and give the report its thermal figure.
 
-Outputs: results/raw/machine_thermal.csv (bins), results/raw/runs/thermal-*/telemetry.csv,
-         results/machine/ceilings.json ("thermal")
+Outputs: results/raw/<machine>/machine_thermal.csv (bins), results/raw/<machine>/runs/thermal-*/telemetry.csv,
+         results/machine/<machine>/ceilings.json ("thermal")
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from datetime import datetime
 
 import torch
 
-from hpc import RESULTS
+from hpc.machine import machine_dir, raw_dir
 from hpc.bench import cooldown
 from hpc.config import load
 from hpc.env import preflight
@@ -72,8 +72,8 @@ def main() -> None:
                       f"SM {bins[-1]['sm_clock']} MHz  {bins[-1]['temp']} C  {bins[-1]['power_w']:.1f} W  "
                       f"{bins[-1]['throttle_reasons']}", flush=True)
                 bin_t0, bin_steps = now, 0
-    tel.to_csv(RESULTS / "raw" / "runs" / run_id / "telemetry.csv")
-    append_rows(RESULTS / "raw" / "machine_thermal.csv", bins)
+    tel.to_csv(raw_dir() / "runs" / run_id / "telemetry.csv")
+    append_rows(raw_dir() / "machine_thermal.csv", bins)
 
     first = [b for b in bins if b["t_s"] <= 30]
     last = [b for b in bins if b["t_s"] >= bins[-1]["t_s"] - 120]
@@ -85,7 +85,7 @@ def main() -> None:
                "first30s_sm_clock": mean(first, "sm_clock"), "last2min_sm_clock": mean(last, "sm_clock"),
                "last2min_temp": mean(last, "temp"), "last2min_power_w": mean(last, "power_w")}
     summary["sustained_vs_burst"] = summary["last2min_samples_per_s"] / summary["first30s_samples_per_s"]
-    update_json(RESULTS / "machine" / "ceilings.json", {f"thermal_{cfg['compute']['precision']}": summary})
+    update_json(machine_dir() / "ceilings.json", {f"thermal_{cfg['compute']['precision']}": summary})
     print(summary)
 
 

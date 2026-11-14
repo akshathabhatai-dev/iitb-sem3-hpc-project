@@ -11,7 +11,7 @@ smaller are kept byte-identical) and writes:
     data/food-101-256/meta/                       copy of the official split lists
 
 Train samples are shuffled once (seeded) before sharding so every shard
-mixes classes. Build time and size are logged to results/raw/build_shards.csv:
+mixes classes. Build time and size are logged to results/raw/<machine>/build_shards.csv:
 it is the one-off cost the faster loaders amortise.
 """
 
@@ -28,7 +28,8 @@ from pathlib import Path
 
 from PIL import Image
 
-from hpc import DATA, RESULTS
+from hpc import DATA
+from hpc.machine import raw_dir
 from hpc.data.vision import read_split
 from hpc.results import append_rows
 
@@ -110,7 +111,7 @@ def main() -> None:
         shutil.copy2(SRC / "meta" / f, DST / "meta" / f)
     rows = [build_split(s, args.short_side, args.quality, args.shard_size, args.workers, args.seed)
             for s in ("train", "test")]
-    append_rows(RESULTS / "raw" / "build_shards.csv", rows)
+    append_rows(raw_dir() / "build_shards.csv", rows)
 
 
 if __name__ == "__main__":

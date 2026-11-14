@@ -1,4 +1,4 @@
-"""Report figures, regenerated from the committed result CSVs.
+"""Report figures, regenerated from this machine's committed result CSVs (results/figures/<machine>/).
 
     uv run python -m analysis.plots            # every figure whose inputs exist
     uv run python -m analysis.plots machine    # one group
@@ -22,8 +22,9 @@ import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
 from hpc import RESULTS  # noqa: E402
+from hpc.machine import machine_dir, machine_id, raw_dir  # noqa: E402
 
-FIG = RESULTS / "figures"
+FIG = RESULTS / "figures" / machine_id()  # per machine, like the CSVs it is drawn from
 SLOTS = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6", "#e34948"]
 INK, INK2, MUTED = "#0b0b0b", "#52514e", "#898781"
 GRID, AXIS, SURFACE = "#e1e0d9", "#c3c2b7", "#fcfcfb"
@@ -49,7 +50,7 @@ def save(fig, name: str) -> None:
 
 
 def ceilings() -> dict:
-    return json.loads((RESULTS / "machine" / "ceilings.json").read_text())
+    return json.loads((machine_dir() / "ceilings.json").read_text())
 
 
 # ------------------------------------------------------------------ machine model
@@ -78,7 +79,7 @@ def fig_roofline() -> None:
 
 
 def fig_pcie() -> None:
-    df = pd.read_csv(RESULTS / "raw" / "machine_pcie.csv")
+    df = pd.read_csv(raw_dir() / "machine_pcie.csv")
     fits = ceilings()["pcie"]
     df = df[df["direction"] == "h2d"].groupby(["pinned", "bytes"], as_index=False)["t_median_s"].median()
     fig, ax = plt.subplots(figsize=(6.4, 3.6))
@@ -105,7 +106,7 @@ def fig_pcie() -> None:
 
 
 def fig_decode() -> None:
-    df = pd.read_csv(RESULTS / "raw" / "machine_decode.csv")
+    df = pd.read_csv(raw_dir() / "machine_decode.csv")
     df = df[df["variant"] == df["variant"].iloc[0]].drop_duplicates("stage", keep="last")
     labels = {"read_bytes": "File read (warm cache)", "decode_pil": "JPEG decode — PIL",
               "decode_torchvision": "JPEG decode — torchvision",
@@ -128,10 +129,10 @@ def fig_decode() -> None:
 
 
 def fig_thermal() -> None:
-    df = pd.read_csv(RESULTS / "raw" / "machine_thermal.csv")
+    df = pd.read_csv(raw_dir() / "machine_thermal.csv")
     run = df["run_id"].iloc[-1]
     df = df[df["run_id"] == run]
-    tel = pd.read_csv(RESULTS / "raw" / "runs" / run / "telemetry.csv")
+    tel = pd.read_csv(raw_dir() / "runs" / run / "telemetry.csv")
     fig, axes = plt.subplots(3, 1, figsize=(6.4, 5.6), sharex=True)
     axes[0].plot(df["t_s"], df["samples_per_s"], color=SLOTS[0])
     axes[0].set_ylim(0, df["samples_per_s"].max() * 1.15)  # zero baseline: the claim is "flat"
@@ -208,8 +209,8 @@ STEP1_BERT = {
 
 def step1_frame() -> pd.DataFrame:
     """Both Step 1 suites; naive baselines only from the pre-warmed supplement (warm_cache)."""
-    base = pd.read_csv(RESULTS / "raw" / "step1_baseline.csv")
-    path = RESULTS / "raw" / "step1_replay.csv"
+    base = pd.read_csv(raw_dir() / "step1_baseline.csv")
+    path = raw_dir() / "step1_replay.csv"
     if not path.exists():
         return base
     rep = pd.read_csv(path)
@@ -230,8 +231,8 @@ def fig_step1() -> None:
 
 def fig_padding() -> None:
     """BERT: how much of the computed sequence is padding, per policy (+ SST-2 length histogram)."""
-    pol = pd.read_csv(RESULTS / "raw" / "padding.csv").drop_duplicates("policy", keep="last")
-    hist = pd.read_csv(RESULTS / "raw" / "padding_lengths.csv").drop_duplicates("tokens", keep="last")
+    pol = pd.read_csv(raw_dir() / "padding.csv").drop_duplicates("policy", keep="last")
+    hist = pd.read_csv(raw_dir() / "padding_lengths.csv").drop_duplicates("tokens", keep="last")
     labels = {"pad_to_128": "Pad every sentence to 128 (baseline)", "dynamic_x8": "Dynamic: batch max, ×8",
               "buckets_16_32_64_128": "Length buckets 16/32/64/128"}
     fig, (a1, a2) = plt.subplots(2, 1, figsize=(6.4, 5.2), gridspec_kw={"height_ratios": [1, 1.2]})
@@ -260,20 +261,20 @@ def fig_padding() -> None:
 
 def fig_supply_demand() -> None:
     """Loader supply (img/s vs workers) against the GPU's demand at each compute level."""
-    sup = pd.read_csv(RESULTS / "raw" / "loader_supply.csv")
+    sup = pd.read_csv(raw_dir() / "loader_supply.csv")
     fig, ax = plt.subplots(figsize=(6.4, 4.0))
     for color, (cfg, g) in zip(SLOTS, sup.groupby("config", sort=False)):
         g = g.groupby("num_workers", as_index=False)["images_per_s"].median()
         ax.plot(g["num_workers"], g["images_per_s"], "o-", color=color, label=f"supply: {cfg}",
                 markeredgecolor=SURFACE, markeredgewidth=1.5)
     demand = {}
-    s1 = RESULTS / "raw" / "step1_replay.csv"
+    s1 = raw_dir() / "step1_replay.csv"
     if s1.exists():
         d = pd.read_csv(s1)
         # by name, not path: the Step-1 rows predate the move into configs/resnet50/step1/
         rows = d[(d["config"] == "s0_replay_gpu") & (d["run.model"] == "resnet50")]
         demand["FP32 (naive compute)"] = rows["samples_per_s"].median()
-    fm = RESULTS / "raw" / "final_matrix.csv"
+    fm = raw_dir() / "final_matrix.csv"
     if fm.exists():
         d = pd.read_csv(fm)
         for key, label in (("stage4a_channels_last[compute]", "BF16 + NHWC"),
@@ -304,7 +305,7 @@ def _suite_order(suite: str) -> list[str]:
 
 def fig_waterfall(model: str) -> None:
     """Cumulative ladder: median throughput per rung, speedup vs baseline annotated."""
-    df = pd.read_csv(RESULTS / "raw" / "stages.csv", low_memory=False)
+    df = pd.read_csv(raw_dir() / "stages.csv", low_memory=False)
     order = [c for c in _suite_order("stages") if f"/{model}/" in c]
     med = df.groupby("config_file")["samples_per_s"].median().reindex(order).dropna()
     base = med.iloc[0]
@@ -324,7 +325,7 @@ def fig_waterfall(model: str) -> None:
 
 def fig_matrix() -> None:
     """Data level x compute level heatmap (single-hue sequential)."""
-    df = pd.read_csv(RESULTS / "raw" / "final_matrix.csv")
+    df = pd.read_csv(raw_dir() / "final_matrix.csv")
     rows = {"baseline": "naive loader", "stage1b_prefetch": "tuned loader", "stage2b_shards": "full loader"}
     # column key = what is appended to the row config ("" = the row alone, i.e. naive FP32 compute)
     cols = {"": "FP32", "+stage4a_channels_last[compute]": "BF16 + NHWC",
@@ -356,7 +357,7 @@ def fig_matrix() -> None:
 
 def fig_stall_before_after(model: str) -> None:
     from hpc.config import ancestors
-    df = pd.read_csv(RESULTS / "raw" / "stages.csv", low_memory=False)
+    df = pd.read_csv(raw_dir() / "stages.csv", low_memory=False)
     df = df[df["run.model"] == model]
     last = ancestors(f"{model}/final")[0].split("/", 1)[1]  # final.toml only points at the last stage
     fig_step_breakdown(df, {"baseline": "baseline (naive)", last: f"final = {last} (all optimisations)"},
@@ -365,7 +366,7 @@ def fig_stall_before_after(model: str) -> None:
 
 def fig_variance() -> None:
     """Run-to-run spread: each repeat's throughput relative to its config's median."""
-    df = pd.read_csv(RESULTS / "raw" / "stages.csv", low_memory=False)
+    df = pd.read_csv(raw_dir() / "stages.csv", low_memory=False)
     order = _suite_order("stages")
     df["rel"] = df["samples_per_s"] / df.groupby("config_file")["samples_per_s"].transform("median")
     present = [c for c in order if c in set(df["config_file"])]
@@ -382,7 +383,7 @@ def fig_variance() -> None:
 
 
 def fig_time_to_accuracy(model: str) -> None:
-    df = pd.read_csv(RESULTS / "raw" / "converge.csv")
+    df = pd.read_csv(raw_dir() / "converge.csv")
     df = df[df["model"] == model]
     fig, ax = plt.subplots(figsize=(6.4, 3.8))
     for color, (run_id, g) in zip(SLOTS, df.groupby("run_id", sort=False)):
@@ -398,7 +399,7 @@ def fig_time_to_accuracy(model: str) -> None:
 
 
 def fig_max_batch() -> None:
-    df = pd.read_csv(RESULTS / "raw" / "max_batch.csv")
+    df = pd.read_csv(raw_dir() / "max_batch.csv")
     best = df.groupby(["model", "precision", "channels_last"], as_index=False)["max_ok_batch"].max()
     labels = [f"{r.model} {r.precision}{' NHWC' if r.channels_last else ''}" for r in best.itertuples()]
     fig, ax = plt.subplots(figsize=(6.4, 0.45 * len(best) + 1.2))
@@ -415,7 +416,7 @@ def fig_max_batch() -> None:
 
 
 def fig_cpu_threads() -> None:
-    df = pd.read_csv(RESULTS / "raw" / "cpu_threads.csv")
+    df = pd.read_csv(raw_dir() / "cpu_threads.csv")
     best = df.groupby("threads", as_index=False)["images_per_s"].max()
     best["speedup"] = best["images_per_s"] / best.loc[best["threads"] == 1, "images_per_s"].iloc[0]
     f = ceilings().get("cpu_threads", {}).get("amdahl_parallel_fraction")

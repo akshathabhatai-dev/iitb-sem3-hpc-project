@@ -63,7 +63,7 @@ name instead (`baseline` or `stage2a_pretokenized`), without the angle brackets.
 | 6 | If §6 lists ncu: `tools\capture.bat -Model bert -Stage <stage> -Tool ncu` (lists the kernels), then again with `-Kernels …` | [§5](#5-nsight-compute--one-kernel-in-depth) steps 1–2 |
 | 7 | Nsight Compute GUI: read the sections, screenshots, `saw:`; **Add Baseline** with the previous stage's report | §5 steps 3–7 |
 | 8 | Stages 5a and final: count recompiles | [§7](#7-counting-recompiles-stage-5a) |
-| 9 | Commit the capture folder (`raw\` is git-ignored automatically) and `results/raw/stages.csv` | `git add results` |
+| 9 | Commit the capture folder (`raw\` is git-ignored automatically) and `results/raw/<machine>/stages.csv` | `git add results` |
 
 You can also time all stages at once overnight (`uv run python -m hpc.bench --suite stages`) and then profile them one
 by one: steps 2–9 per stage.
@@ -108,7 +108,7 @@ Options: `-Steps N` (default 20 for nsys, 3 for ncu); `-WarmupS N` (default 45 f
 compile stages); `-Against <stage>` (compare: the stage to compare with); `-Force` (skips pre-flight: dev only, the capture is then marked "not evidence"). All of them are listed
 at the top of `tools\capture.ps1`. The cache warm-up the script runs for ResNet-50 is skipped for BERT.
 
-**What one capture creates:** a new folder `results\profiles\<stage>\bert\<tool>\<yyyyMMdd-HHmm>\`. It holds `raw\` (the
+**What one capture creates:** a new folder `results\profiles\<machine>\<stage>\bert\<tool>\<yyyyMMdd-HHmm>\`. It holds `raw\` (the
 reports, git-ignored), the exported `nsys_*.csv` / `analyze_*.csv` / `ncu_details_*.csv` files, and `notes.md` (commit,
 exact command, the numbers, top kernels, screenshot checklist, a `saw:` line for you). Your screenshots go there too.
 
@@ -129,7 +129,7 @@ tools\capture.bat -Model bert -Stage baseline -Tool nsys
 ```
 
 What the terminal shows, in order:
-1. `capture folder: results\profiles\baseline\bert\nsys\<stamp>`.
+1. `capture folder: results\profiles\<machine>\baseline\bert\nsys\<stamp>`.
 2. The nsys command, `GPU 0: General Metrics for NVIDIA AD10x`, `Capture range started in the application.` and, after
    the 20 steps, `Capture range ended in the application.`
 3. `Generated: …\raw\nsys.nsys-rep`.
@@ -259,7 +259,7 @@ Expected in the BERT baseline: the `sgemm` kernels are compute-bound (SM % above
 **Caveats:**
 - ncu locks the clocks and replays each kernel, so use percentages and roofline placement, never durations.
 - ncu's roofline uses spec peaks. This laptop reaches FP32 8.95, TF32 22.3 and BF16 43.5 TFLOPS and 227 GB/s at its 50 W
-  limit (`results/machine/ceilings.json`).
+  limit (`results/machine/<machine>/ceilings.json`).
 
 ## 6. What to capture for each stage
 
@@ -280,7 +280,7 @@ in `notes.md` when they disagree.
 | `stage4a_sdpa` | faster: fused attention | nsys | kernel summary; one-layer zoom inside `fwd` and `bwd` | eager attention = batched matmul, softmax, dropout, batched matmul (several kernels per layer, forward and backward) → one fused attention kernel per layer forward, one or two backward | `step x`; attention kernels per step and their time, 3c vs 4a |
 | `stage4b_compile` | faster steps; `first_step_s` much longer (the compile, excluded from the timed window) | nsys | kernel summary; one-layer zoom | `triton_` kernels fuse GELU, LayerNorm, dropout and residual adds; kernels/step drops; fewer launch gaps | `step x`; kernels/step (3c → 4a → 4b) |
 | `stage4c_fused_opt` | a gain: `opt_ms_mean` down (one fused AdamW kernel instead of many launches) | nsys | GPU-projected `opt` range | AdamW's many launches collapse into a few fused kernels | `step x`; `opt` GPU time, kernels inside `opt` |
-| `stage5a_dynamic_pad` | faster: far fewer padded tokens per batch (padding waste: `results/raw/padding.csv`); `useful_tokens_per_s` up, `padded_token_frac` down (vs 4c) | nsys + recompiles ([§7](#7-counting-recompiles-stage-5a)) | zoom out to all 20 steps | step length varies with the longest sentence in each batch (up to 16 shapes); a recompile shows up as a long CPU-only stretch with an idle GPU | `step x`; shortest / longest step; recompiles |
+| `stage5a_dynamic_pad` | faster: far fewer padded tokens per batch (padding waste: `results/raw/<machine>/padding.csv`); `useful_tokens_per_s` up, `padded_token_frac` down (vs 4c) | nsys + recompiles ([§7](#7-counting-recompiles-stage-5a)) | zoom out to all 20 steps | step length varies with the longest sentence in each batch (up to 16 shapes); a recompile shows up as a long CPU-only stretch with an idle GPU | `step x`; shortest / longest step; recompiles |
 | `final` (= `stage5b_buckets`) | faster too (vs 4c), with only 4 shapes and no recompiles; compare its `step x` with 5a's | nsys, ncu ×3, recompiles | zoom out to all 20 steps | only 4 step lengths (buckets 16 / 32 / 64 / 128), no recompiles. This is also the **"after" set**: the same screenshots as the baseline | `step x`; step lengths seen; ncu *Add Baseline* against the baseline |
 
 `final.toml` has exactly the settings of `stage5b_buckets.toml`: the suite times it as `stage5b_buckets`; profile it
@@ -296,7 +296,7 @@ tools\capture.bat -Model bert -Stage stage5a_dynamic_pad -Tool recompiles
 tools\capture.bat -Model bert -Stage final -Tool recompiles
 ```
 It takes ~1–2 min each. The training output is collected rather than shown. At the end it prints the number of
-`Recompiling` lines and writes three files to `results\profiles\<stage>\bert\recompiles\<stamp>\`: `recompiles.txt` (those
+`Recompiling` lines and writes three files to `results\profiles\<machine>\<stage>\bert\recompiles\<stamp>\`: `recompiles.txt` (those
 lines), `log.txt` (everything) and `notes.md`.
 
 Expectation:

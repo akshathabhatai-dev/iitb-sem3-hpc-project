@@ -8,7 +8,7 @@ Windows may silently spill into system RAM instead of raising OOM. As a guard,
 a batch whose reserved memory exceeds physical VRAM, or whose per-sample time
 jumps > 2x over the previous size, is flagged as suspected fallback.
 
-Outputs: results/raw/max_batch.csv
+Outputs: results/raw/<machine>/max_batch.csv
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ import time
 
 import torch
 
-from hpc import RESULTS
+from hpc.machine import raw_dir
 from hpc.config import load
 from hpc.data import make_source
 from hpc.env import fingerprint
@@ -101,7 +101,7 @@ def main() -> None:
             hi = mid
     print(f"max batch ({cfg['run']['model']}, {cfg['compute']['precision']}"
           f"{', channels_last' if args.channels_last else ''}): {lo}")
-    append_rows(RESULTS / "raw" / "max_batch.csv", [
+    append_rows(raw_dir() / "max_batch.csv", [
         {**r, "model": cfg["run"]["model"], "precision": cfg["compute"]["precision"],
          "channels_last": bool(cfg["compute"].get("channels_last")), "max_ok_batch": lo,
          "vram_total_mib": total_mib, "git_sha": fp["git_sha"]} for r in results])

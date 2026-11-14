@@ -1,0 +1,74 @@
+{
+  "roofline": {
+    "measured": "2026-11-14T17:15:42",
+    "preflight_failures": "",
+    "peak_tflops": {
+      "fp32_ieee": 5.875253375012256,
+      "tf32": 11.502841492801627,
+      "bf16": 23.880119478012507,
+      "fp16": 23.061554336205642
+    },
+    "peak_dram_gbps": 233.91785150974758,
+    "ridge_flop_per_byte": {
+      "fp32_ieee": 25.11673793638374,
+      "tf32": 49.1747056437131,
+      "bf16": 102.08763172150373,
+      "fp16": 98.58826159424025
+    }
+  },
+  "pcie": {
+    "measured": "2026-11-14T17:18:44",
+    "theoretical_gbps": 15.75,
+    "preflight_failures": "",
+    "h2d_pinned": {
+      "alpha_us": 17.920502979602812,
+      "bandwidth_gbps": 12.605851200991289,
+      "peak_measured_gbps": 12.138140293611967
+    },
+    "h2d_pageable": {
+      "alpha_us": 16.248330896791398,
+      "bandwidth_gbps": 10.474588124639837,
+      "peak_measured_gbps": 11.2712685204869
+    },
+    "d2h_pinned": {
+      "alpha_us": 17.250526924527524,
+      "bandwidth_gbps": 13.71404605792963,
+      "peak_measured_gbps": 13.140996931066612
+    },
+    "d2h_pageable": {
+      "alpha_us": 25.15063099788952,
+      "bandwidth_gbps": 9.475064677570783,
+      "peak_measured_gbps": 10.60549603849154
+    }
+  },
+  "cpu_threads": {
+    "measured": "2026-11-14T17:19:11",
+    "best_images_per_s": {
+      "1": 2.9636864774995515,
+      "2": 5.042875539733593,
+      "4": 7.257889060527408,
+      "6": 6.7556466309171475,
+      "8": 8.258425583788805,
+      "12": 9.616062806443308,
+      "16": 10.79381947477979,
+      "22": 5.930270092278271
+    },
+    "amdahl_parallel_fraction": 0.6673723308724976,
+    "amdahl_intercept": 0.298240185031909,
+    "max_speedup_bound": 3.0063644513489987
+  },
+  "thermal_fp32_ieee": {
+    "run_id": "thermal-s0_replay_gpu-fp32_ieee-20261114-174813",
+    "precision": "fp32_ieee",
+    "cooled_s": 601.5850638999837,
+    "preflight_failures": "",
+    "time_to_plateau_s": 62.68007249996299,
+    "first30s_samples_per_s": 115.19916834451101,
+    "last2min_samples_per_s": 117.12288041005155,
+    "first30s_sm_clock": 1690.0,
+    "last2min_sm_clock": 1638.0,
+    "last2min_temp": 76.0,
+    "last2min_power_w": 49.82482262143006,
+    "sustained_vs_burst": 1.0166990100118392
+  }
+}
