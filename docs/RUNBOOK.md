@@ -95,9 +95,16 @@ uv run python -m tools.mb_loader --config configs/resnet50/baseline.toml
 uv run python -m tools.mb_loader --config configs/resnet50/stage2a_uint8_gpu.toml --skip-stall
 uv run python -m tools.mb_loader --config configs/resnet50/stage2b_shards.toml --skip-stall
 ```
-(~10 min each; `results/raw/loader_supply.csv`, `loader_epoch_stall.csv`.) Pick the **knee** of the
-`baseline` curve: the smallest worker count within ~5 % of its plateau. Expect the knee near the
-P-core count. Put it in `configs/resnet50/stage1a_workers.toml` (`num_workers = N`) and note why.
+(~10 min each; `results/raw/loader_supply.csv`, `loader_epoch_stall.csv`.) Run `uv run python -m tools.warm_cache`
+first (mb_loader does not warm the cache) and keep the machine idle (the sweep is CPU-bound). Pick the
+smallest worker count, in the efficient part of the curve, whose supply covers the GPU demand of every stage
+that inherits it with a wide margin (≥ ~3×): the FP32 demand (~110 img/s) on the `baseline` and `stage2a` curves,
+and the end-of-ladder demand (~450 img/s, `docs/HPC-Capstone-Runtime-Estimates.md`) on the `stage2b` curve. More
+workers than that buy throughput nobody consumes (the GPU is the critical path). The first rule, "the
+smallest count within ~5 % of its plateau", does not apply on this hybrid CPU (6 P + 8 E + 2 LP-E cores): the
+2026-11-10 curve has no plateau up to 20 workers. That sweep kept **8** (reasons in
+[QA_resnet50.md](QA_resnet50.md)). Put the count in `configs/resnet50/stage1a_workers.toml` (`num_workers = N`)
+and note why.
 
 **2.2 Compile mode (sets `stage4b_compile`).** Default Inductor is the plan. Optional quick check of the
 CUDA-graph mode against it (Windows' WDDM driver makes launch overhead expensive):

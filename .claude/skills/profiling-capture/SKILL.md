@@ -11,6 +11,16 @@ idle and on AC). The step-by-step GUI walkthrough is `docs/GUIDE_resnet50.md` / 
 section instead of restating it. Both: section 3 script, 4 nsys, 5 ncu, 6 what to capture per stage. ResNet: 7 RAMMap
 and cold runs, 8 py-spy, 9 troubleshooting. BERT: 7 recompiles, 8 troubleshooting (Smart App Control).
 
+Explaining what a capture shows (reading method, Amdahl / overlap ceilings, the symptom -> fix playbook, ncu SOL and
+roofline, "busy is not working", each stage's concept): `docs/PROFILING_CONCEPTS.md`, distilled from the course notes
+and cited by section (`P §19`, `L5 §8.2`). Answer from it first; open the PDFs only for what it lacks, then add that
+concept to it. Each stage's questions, answers and numbers go into `docs/QA_resnet50.md` (BERT: a `docs/QA_bert.md`
+in the same shape), appended under that stage's heading.
+
+py-spy `flamegraph.svg` (the capture folder, not `raw\`): every frame's `<title>` reads `name (file:line) (N samples,
+p%)` with inclusive counts, and the `<rect>` y attribute gives the depth (root at the top). Parse those to get shares
+instead of eyeballing the graph.
+
 ## Commands
 
 Always `tools\capture.bat ...` (works in cmd and PowerShell; the machine blocks `.ps1` files, the .bat passes

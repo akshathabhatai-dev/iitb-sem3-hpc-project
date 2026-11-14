@@ -2,7 +2,8 @@
 
 How to profile every BERT stage with **Nsight Systems** (timeline) and **Nsight Compute** (one kernel in depth). One
 command per capture: `tools\capture.bat -Model bert …`. ResNet-50 has its own guide, with the full worked example:
-[GUIDE_resnet50.md](GUIDE_resnet50.md).
+[GUIDE_resnet50.md](GUIDE_resnet50.md). What the views and numbers *mean* in the course's terms (reading method,
+formulas, traps, each stage's concept): [PROFILING_CONCEPTS.md](PROFILING_CONCEPTS.md).
 
 The two halves of the evaluation:
 - **Timing** = the suites (`uv run python -m hpc.bench --suite …`, see [RUNBOOK.md](RUNBOOK.md)). They run
@@ -49,12 +50,13 @@ Contents: [1 Once per machine](#1-once-per-machine) · [2 Every session, and the
 2. Open a terminal at the repo root. cmd and PowerShell both work: the script is started through a `.bat`.
 3. `uv run python -m hpc.env --preflight` should show `"preflight_failures": ""`.
 
-**Per stage**, in the order of [§6](#6-what-to-capture-for-each-stage) (each stage right after the one it inherits):
+**Per stage**, in the order of [§6](#6-what-to-capture-for-each-stage) (each stage right after the one it inherits). `<stage>` below is a placeholder: type the stage's
+name instead (`baseline` or `stage2a_pretokenized`), without the angle brackets.
 
 | Step | Do | Details |
 |---|---|---|
 | 1 | **Time it**: `uv run python -m hpc.bench --suite stages --only bert/<stage>` (5 runs, ~10 min). It also fills the compile cache for stages 4b onwards | [RUNBOOK §3](RUNBOOK.md#3-the-stages-suite-every-stage-one-at-a-time--10-min-per-stage-354-h-for-all-21) |
-| 2 | **What did it buy?** `uv run python -m analysis.tables --stage bert/<stage>`: its `step x` over the stage before it (samples/s, plus useful tokens/s), and whether that is beyond run-to-run noise. Compare with the stage's "suite should show" in §6 | §4 step 2 |
+| 2 | **What did it buy?** `uv run python -m analysis.tables --stage bert/<stage>`: its `step x` over the stage before it (samples/s, plus useful tokens/s), and whether that is beyond run-to-run noise. Compare with the stage's "suite should show" in §6. **How long did a step take?** `uv run python -m tools.query_results --suite stages --config bert/<stage> --cols step_ms_mean step_ms_p50 step_ms_p95 step_ms_cv samples_per_s useful_tokens_per_s` (below) | §4 step 2 |
 | 3 | `tools\capture.bat -Model bert -Stage <stage> -Tool nsys` | [§4](#4-nsight-systems--the-timeline) step 1 |
 | 4 | Read `notes.md` top-down: **Before -> after** (that speedup, then the profile next to the previous stage's), then the stage's numbers | §4 step 2 |
 | 5 | Nsight Systems GUI: expand the rows, take 3 screenshots, write `saw:` in `notes.md` | §4 steps 3–6 |
@@ -65,6 +67,26 @@ Contents: [1 Once per machine](#1-once-per-machine) · [2 Every session, and the
 
 You can also time all stages at once overnight (`uv run python -m hpc.bench --suite stages`) and then profile them one
 by one: steps 2–9 per stage.
+
+**Reading the timing of one stage** (step 2):
+```
+uv run python -m tools.query_results --suite stages --config bert/<stage> --cols step_ms_mean step_ms_p50 step_ms_p95 step_ms_cv samples_per_s useful_tokens_per_s
+```
+One row per run (5 runs), then a summary line.
+- **Within one run (each row):** each run times ~100 consecutive steps in a 60 s window.
+  - `step_ms_mean`: the average wall-clock time per step (data wait, copy, forward, backward, optimizer, sync).
+  - `step_ms_p50`: the median step.
+  - `step_ms_p95`: 1 step in 20 was slower than this.
+  - `step_ms_cv`: how much steps vary within the run (std ÷ mean).
+- **Across the 5 runs (the summary line):** the mean of the first column listed, with its min, max and cv. The std is
+  cv × mean. Example, the ResNet-50 baseline of 10 Nov: mean 810.9 ms, cv 0.030, so std ≈ 24 ms.
+  For 5a/5b the step time varies with the batch's sequence length, so a higher `step_ms_cv` is expected there.
+- **Speedups use the median samples/s** (`analysis.tables`), which one odd run can't drag.
+- **A run that stands out** (much slower, a high `step_ms_p95`): add `cpu_pct_mean disk_read_mbps_mean power_limit_mean_w
+  gpu_step_ms_mean` to `--cols`. Higher CPU % or disk reads with a normal GPU time means something else ran on the laptop:
+  delete that row and re-run the same `--only` command (RUNBOOK §9). A lower power limit (35–37 W instead of ~40) is
+  Dynamic Boost: normal, not a fault.
+
 
 ## 3. The capture script
 
@@ -287,6 +309,7 @@ Check the end of `log.txt` for recompiles inside the profiled steps.
 
 | Symptom | Fix |
 |---|---|
+| cmd: *The system cannot find the file specified*; PowerShell: *The '<' operator is reserved for future use* | A `<stage>` placeholder was typed literally. Replace it with the stage name, e.g. `-Stage baseline`. |
 | `ImportError: … pyarrow … An Application Control policy has blocked this file`, or `InductorError: ImportError: DLL load failed while importing cuda_utils` | Smart App Control blocks unsigned DLLs: pyarrow's (`arrow_acero.dll`, `parquet.dll`, so every BERT run fails) and the launcher Triton builds at run time (`cuda_utils….pyd` under `%USERPROFILE%\.cache\hpc-train-opt\triton\`, so every `torch.compile` stage fails, ResNet-50 too). Suites are affected as well. Check with `uv run python -c "import pyarrow.dataset"`, and in Event Viewer → Applications and Services Logs → Microsoft → Windows → CodeIntegrity → Operational (event 3077). **Only turning Smart App Control off fixes both** (Windows Security → App & browser control → Smart App Control settings). Read the dialog first: on many Windows 11 builds it can't be turned back on without resetting Windows. Rewriting `hpc/data/text.py` to avoid pyarrow would fix BERT only: Triton must build a fresh DLL, so no code change gets the compile stages (4b, 4c, final) past the block. This is your call. |
 | `running scripts is disabled on this system` | You ran `tools\capture.ps1` directly. Use `tools\capture.bat`. |
 | `ERROR: no config configs/bert/<x>.toml` | Typo in `-Stage`, or `-Model bert` missing (the default is resnet50). The message lists the valid names. |

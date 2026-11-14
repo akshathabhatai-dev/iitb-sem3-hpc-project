@@ -77,5 +77,7 @@ tools/      microbenchmarks, data preparation, checks; capture.bat/.ps1 (profili
 configs/    <model>/: baseline, one TOML per proposal-stage change (inherits its parent), final;
             resnet50/step1/: the GPU-demand diagnostic; suites/: what runs together
 results/    raw/ CSVs (committed), machine/ ceilings + smoke results, profiles/ (large traces git-ignored)
-docs/       RUNBOOK (timing), GUIDE_resnet50 / GUIDE_bert (profiling), project analysis, approved plans (docs/plan/)
+docs/       RUNBOOK (timing), GUIDE_resnet50 / GUIDE_bert (profiling), PROFILING_CONCEPTS (course notes applied to
+            the profiles), QA_resnet50 (the evaluation as Q&A, stage by stage), project analysis, approved plans
+            (docs/plan/)
 ```

@@ -13,6 +13,8 @@ optimisation is a config file whose diff from its parent *is* the optimisation. 
 - Profiling captures, or editing `tools/capture.ps1` / `profile_run.py` / `venv_exec.py`: `profiling-capture`.
 - Writing suites, compositions, what re-runs or is skipped: `suite-composition`.
 - After any change to a command, config or suite, and for every approved plan: `docs-sync`.
+- Explaining a profile, timeline row, kernel metric or speedup in course terms: `docs/PROFILING_CONCEPTS.md` (distilled
+  from the notes PDFs in `D:\iitb\Sem3- HPC\notes`, cited by section). Read it before the PDFs; add what it lacks.
 
 ## Environment and running
 
