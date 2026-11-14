@@ -6,7 +6,7 @@ Spec-sheet peaks are meaningless on a 30-50 W laptop part, so the compute
 ceilings (GEMM TFLOPS per precision) and the memory ceiling (DRAM GB/s) are
 measured as *sustained* rates after a heat soak, with telemetry attached.
 
-Outputs: results/raw/machine_roofline.csv, results/machine/ceilings.json
+Outputs: results/raw/<machine>/machine_roofline.csv, results/machine/<machine>/ceilings.json
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ import time
 
 import torch
 
-from hpc import RESULTS
+from hpc.machine import machine_dir, raw_dir
 from hpc.env import fingerprint, preflight
 from hpc.results import append_rows, update_json
 from hpc.telemetry import Telemetry
@@ -111,14 +111,14 @@ def main() -> None:
     for r in rows:
         r.update({"git_sha": fp["git_sha"], "power_limit_ref_ok": not pre["preflight_failures"],
                   "preflight_failures": pre["preflight_failures"]})
-    append_rows(RESULTS / "raw" / "machine_roofline.csv", rows)
+    append_rows(raw_dir() / "machine_roofline.csv", rows)
 
     peaks = {m: max(r["tflops"] for r in rows if r.get("mode") == m and r["kind"] == "gemm") for m in MODES}
     bw = max(r["gbps"] for r in rows if r["kind"] == "dram")
     ceilings = {"measured": fp["timestamp"], "preflight_failures": pre["preflight_failures"],
                 "peak_tflops": peaks, "peak_dram_gbps": bw,
                 "ridge_flop_per_byte": {m: p * 1e12 / (bw * 1e9) for m, p in peaks.items()}}
-    update_json(RESULTS / "machine" / "ceilings.json", {"roofline": ceilings})
+    update_json(machine_dir() / "ceilings.json", {"roofline": ceilings})
     print({k: round(v, 2) for k, v in peaks.items()}, f"DRAM {bw:.0f} GB/s")
 
 

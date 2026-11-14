@@ -5,9 +5,9 @@
 
 bench    thermal protocol: warm up until SM clock and temperature plateau (>= warmup_min_s),
          then a timed window (>= window_s and >= min_steps). One row per run is appended
-         to results/raw/<suite>.csv; per-step and telemetry traces go to results/raw/runs/<run_id>/.
+         to results/raw/<machine>/<suite>.csv; per-step and telemetry traces go to results/raw/<machine>/runs/<run_id>/.
 converge epochs with a LR schedule, per-epoch eval on a fixed test subset, full test at the
-         end; rows go to results/raw/converge.csv (accuracy vs epoch and vs wall-clock).
+         end; rows go to results/raw/<machine>/converge.csv (accuracy vs epoch and vs wall-clock).
 """
 
 from __future__ import annotations
@@ -24,7 +24,8 @@ import psutil
 import torch
 from torch import nn
 
-from hpc import RESULTS, precision
+from hpc import precision
+from hpc.machine import machine_dir, raw_dir
 from hpc.config import config_hash, flatten, load
 from hpc.data import make_source
 from hpc.env import fingerprint, preflight
@@ -33,7 +34,7 @@ from hpc.results import append_rows
 from hpc.telemetry import Telemetry
 from hpc.timing import StepTimer, nvtx
 
-FINGERPRINT_KEYS = ("torch", "cuda_runtime", "cudnn", "triton", "driver", "gpu", "git_sha", "git_dirty")
+FINGERPRINT_KEYS = ("machine", "torch", "cuda_runtime", "cudnn", "triton", "driver", "gpu", "git_sha", "git_dirty")
 
 
 def seed_all(seed: int) -> None:
@@ -183,7 +184,7 @@ def unique_graphs() -> int:
 
 
 def peak_tflops(mode: str) -> float | None:
-    path = RESULTS / "machine" / "ceilings.json"
+    path = machine_dir() / "ceilings.json"
     if not path.exists():
         return None
     return json.loads(path.read_text()).get("roofline", {}).get("peak_tflops", {}).get(mode)
@@ -287,12 +288,12 @@ def run_bench(cfg: dict, suite: str, repeat: int, force: bool) -> dict:
         "peak_mem_reserved_mib": torch.cuda.max_memory_reserved() / 2**20,
         **tel.summary("window_start", "window_end"),
     }
-    # smoke-test runs are not data: keep their traces out of results/raw/runs (and out of git)
-    run_dir = RESULTS / "raw" / ("runs_smoke" if suite == "smoke" else "runs") / run_id
+    # smoke-test runs are not data: keep their traces out of results/raw/<machine>/runs (and out of git)
+    run_dir = raw_dir() / ("runs_smoke" if suite == "smoke" else "runs") / run_id
     run_dir.mkdir(parents=True, exist_ok=True)
     append_rows(run_dir / "steps.csv", rows)
     tel.to_csv(run_dir / "telemetry.csv")
-    append_rows(RESULTS / "raw" / f"{suite}.csv", [result])
+    append_rows(raw_dir() / f"{suite}.csv", [result])
     print(f"{run_id}: {result['samples_per_s']:.1f} samples/s  step p50 {result.get('step_ms_p50', 0):.0f} ms  "
           f"data-wait {result['data_wait_frac']:.0%}  SM {result.get('sm_clock_median')} MHz  "
           f"plateau={plateau} warmup {warmup_s:.0f}s", flush=True)
@@ -336,7 +337,7 @@ def run_converge(cfg: dict, epochs: int, eval_subset: int, force: bool, tag: str
     base = {"run_id": run_id, "model": model, "config": cfg["meta"]["name"], "config_hash": config_hash(cfg),
             "seed": run.get("seed", 0), **{k: fp.get(k) for k in FINGERPRINT_KEYS}, **pre}
     # smoke-limited runs never mix into the real convergence results
-    out_csv = RESULTS / "raw" / ("converge_smoke.csv" if (max_steps or eval_limit) else "converge.csv")
+    out_csv = raw_dir() / ("converge_smoke.csv" if (max_steps or eval_limit) else "converge.csv")
     train_s = 0.0
     wall0 = time.perf_counter()
     done_steps = 0
@@ -373,7 +374,7 @@ def run_converge(cfg: dict, epochs: int, eval_subset: int, force: bool, tag: str
                           "wall_s_cum": time.perf_counter() - wall0, "val_acc": full, "val_set": "full"}])
             print(f"full test accuracy: {full:.4f}")
         runs = "runs_smoke" if (max_steps or eval_limit) else "runs"
-        tel.to_csv(RESULTS / "raw" / runs / run_id / "telemetry.csv")
+        tel.to_csv(raw_dir() / runs / run_id / "telemetry.csv")
 
 
 def evaluate_items(tr: Trainer, cfg: dict, items, max_batches: int | None = None) -> float:
@@ -409,7 +410,7 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", required=True)
     ap.add_argument("--mode", choices=("bench", "converge"), default="bench")
-    ap.add_argument("--suite", default="adhoc", help="bench: results/raw/<suite>.csv")
+    ap.add_argument("--suite", default="adhoc", help="bench: results/raw/<machine>/<suite>.csv")
     ap.add_argument("--repeat", type=int, default=0)
     ap.add_argument("--epochs", type=int, default=5)
     ap.add_argument("--eval-subset", type=int, default=5000, help="resnet50: per-epoch eval subset (0 = full)")

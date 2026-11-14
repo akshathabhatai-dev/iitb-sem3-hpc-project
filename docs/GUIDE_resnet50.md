@@ -57,7 +57,7 @@ name instead (`baseline` or `stage1a_workers`), without the angle brackets.
 | 6 | If §6 lists ncu: `tools\capture.bat -Stage <stage> -Tool ncu` (lists the kernels), then again with `-Kernels …` | [§5](#5-nsight-compute--one-kernel-in-depth) steps 1–2 |
 | 7 | Nsight Compute GUI: read the sections, screenshots, `saw:`; **Add Baseline** with the previous stage's report | §5 steps 3–7 |
 | 8 | Baseline only: RAMMap screenshot and py-spy | [§7a](#7-rammap--what-sits-in-ram-and-cold-cache-runs), [§8](#8-py-spy--where-the-loaders-cpu-time-goes) |
-| 9 | Commit the capture folder (`raw\` is git-ignored automatically) and `results/raw/stages.csv` | `git add results` |
+| 9 | Commit the capture folder (`raw\` is git-ignored automatically) and `results/raw/<machine>/stages.csv` | `git add results` |
 
 You can also time all stages at once overnight (`uv run python -m hpc.bench --suite stages`) and then profile them one
 by one: steps 2–9 per stage.
@@ -104,7 +104,7 @@ better for the compile stages); `-Seconds N` (py-spy length); `-RamMap "<path to
 (cold runs; defaults 3 and `step1_cold` / `step2_cold`); `-Against <stage>` (compare: the stage to compare with); `-NoWarmCache`; `-Force` (skips pre-flight: dev only, the capture
 is then marked "not evidence"). All of them are listed at the top of `tools\capture.ps1`.
 
-**What one capture creates:** a new folder `results\profiles\<stage>\resnet50\<tool>\<yyyyMMdd-HHmm>\`:
+**What one capture creates:** a new folder `results\profiles\<machine>\<stage>\resnet50\<tool>\<yyyyMMdd-HHmm>\`:
 
 | In the folder | Commit? |
 |---|---|
@@ -140,7 +140,7 @@ tools\capture.bat -Stage baseline -Tool nsys
 
 What the terminal shows, in order:
 1. `warm_cache: 101102 files, 7.16 GiB in …s`.
-2. `capture folder: results\profiles\baseline\resnet50\nsys\<stamp>`.
+2. `capture folder: results\profiles\<machine>\baseline\resnet50\nsys\<stamp>`.
 3. The nsys command, then `GPU 0: General Metrics for NVIDIA AD10x`, `Capture range started in the application.` and,
    after the 20 steps, `Capture range ended in the application.`
 4. A progress bar and `Generated: …\raw\nsys.nsys-rep`.
@@ -212,7 +212,7 @@ profile change, or the reverse, is worth a sentence in `notes.md`.
 | top kernels | the 5 longest kernels in total; the Nsight Compute candidates | `nsys_cuda_gpu_kern_sum.csv` |
 
 **Measured baseline (warm cache): a worked example.**
-[`results/profiles/baseline/resnet50/nsys/20261025-0938/notes.md`](../results/profiles/baseline/resnet50/nsys/20261025-0938/notes.md)
+[`results/profiles/rtx3000-ada-laptop_ultra9-185h/baseline/resnet50/nsys/20261025-0938/notes.md`](../results/profiles/rtx3000-ada-laptop_ultra9-185h/baseline/resnet50/nsys/20261025-0938/notes.md)
 turns these numbers into seven findings. Your baseline numbers should be close to these:
 - 676 kernels and 3 syncs per step;
 - H2D 38.5 MB per step (64 × 3 × 224 × 224 float32) in 6 ms;
@@ -353,7 +353,7 @@ Replace `saw: TODO` in the ncu `notes.md`.
 - ncu locks the clocks at base frequency and replays each kernel many times, so its durations are not training durations.
   Use percentages, ratios and roofline placement.
 - ncu's roofline uses the GPU's spec peaks. At its 50 W limit this laptop actually reaches FP32 8.95, TF32 22.3 and
-  BF16 43.5 TFLOPS and 227 GB/s DRAM (`results/machine/ceilings.json`, `results/figures/machine_roofline.png`).
+  BF16 43.5 TFLOPS and 227 GB/s DRAM (`results/machine/<machine>/ceilings.json`, `results/figures/<machine>/machine_roofline.png`).
   Quote kernel performance as a % of those.
 
 ## 6. What to capture for each stage
@@ -389,7 +389,7 @@ read is really a RAM read. RAMMap shows this, and it empties the cache for cold 
 1. `uv run python -m tools.warm_cache` (or do this right after any capture: the script has just warmed the cache).
 2. Start `D:\Software\RAMMap\RAMMap.exe` **as administrator** (right-click → *Run as administrator*).
 3. *File Summary* tab → click the **Standby** column header to sort. The Food-101 files (`…\data\food-101\…`) are at the top
-   with their MB in Standby. Screenshot → `results\profiles\baseline\resnet50\rammap\<yyyyMMdd-HHmm>\standby.png`.
+   with their MB in Standby. Screenshot → `results\profiles\<machine>\baseline\resnet50\rammap\<yyyyMMdd-HHmm>\standby.png`.
 4. *Empty → Empty Standby List*, then *File → Refresh* (F5): they're gone. That's what a cold run starts from.
 
 **(b) Cold-cache timing** (stall ladder S3 / storage tier "cold NVMe"). This is a **benchmark**, so the pre-flight rules apply.
@@ -401,14 +401,14 @@ read is really a RAM read. RAMMap shows this, and it empties the cache for cold 
    tools\capture.bat -Stage baseline -Tool cold -RamMap "D:\Software\RAMMap\RAMMap.exe"
    ```
    For each of the 3 repeats it empties the standby list (RAMMap `-Et`, the same as *Empty → Empty Standby List*), waits
-   5 s, then runs one bench repeat with `run.cache_state=cold` into `results\raw\step1_cold.csv`. At the end it prints
+   5 s, then runs one bench repeat with `run.cache_state=cold` into `results\raw\<machine>\step1_cold.csv`. At the end it prints
    `analysis.tables --suite step1_cold`. Takes ~15 min. A wrong path stops it at once with `RAMMap not found at …`.
-   The data stays in `results\raw\` (suite CSV and `runs\<run_id>\`), where `analysis.tables` and `query_results`
-   read it. It also writes `results\profiles\<stage>\resnet50\cold\<yyyyMMdd-HHmm>\notes.md` next to the other
+   The data stays in `results\raw\<machine>\` (suite CSV and `runs\<run_id>\`), where `analysis.tables` and `query_results`
+   read it. It also writes `results\profiles\<machine>\<stage>\resnet50\cold\<yyyyMMdd-HHmm>\notes.md` next to the other
    captures: commit, pre-flight, status, the RAMMap command, the run IDs, the `analysis.tables` table printed in the terminal and a `query_results` summary. It writes this
    file even when a repeat fails, and then marks the run as failed.
 3. Optional, the shards: `tools\capture.bat -Stage stage2b_shards -Tool cold -RamMap "D:\Software\RAMMap\RAMMap.exe"`,
-   which writes `results\raw\step2_cold.csv`.
+   which writes `results\raw\<machine>\step2_cold.csv`.
 4. Compare with the warm rows: `uv run python -m analysis.tables` (suite `stages`).
 
 Run each cold suite once: running it again adds a second set of repeats 0–2.
@@ -472,10 +472,10 @@ the Python code. What stays:
 |---|---|---|
 | `tools/profile.py --tool nsys` | nsys capture of 20 steady-state steps + `nsys stats` CSVs in a time-stamped folder | `tools\capture.bat -Tool nsys` ([§4](#4-nsight-systems--the-timeline)); read the report in the Nsight Systems GUI |
 | `tools/profile.py --tool ncu` | picked the top-3 kernels from the latest nsys summary, built name regexes, one ncu pass each, exported CSVs | `tools\capture.bat -Tool ncu` lists the kernels, then `-Kernels …` ([§5](#5-nsight-compute--one-kernel-in-depth)). The old version filtered on the NVTX range `profiled/`, which silently skipped every backward kernel (autograd thread); `--profile-from-start off` fixes that |
-| `tools/profile.py --tool torch`, `profile_run.py --torch-profiler`, HTA | Perfetto trace, top kernel/op tables, GPU idle %, share of idle that is host-wait | Nsight Systems: gaps in CUDA HW = GPU idle; the main-thread `load` range above them = host wait; the `gpu_gaps` and `gpu_time_util` rules; *CUDA GPU Kernel Summary* = top kernels. The committed baseline torch/HTA results in `results/profiles/baseline/` stay as data |
-| `tools/profile.py --tool bench` | N timed runs of one config → `results/raw/variants.csv` | not a profiler: the suites contain every stage; for an ad-hoc run, `uv run python -m hpc.train --config <cfg> --mode bench --suite <name> --repeat <r>` |
+| `tools/profile.py --tool torch`, `profile_run.py --torch-profiler`, HTA | Perfetto trace, top kernel/op tables, GPU idle %, share of idle that is host-wait | Nsight Systems: gaps in CUDA HW = GPU idle; the main-thread `load` range above them = host wait; the `gpu_gaps` and `gpu_time_util` rules; *CUDA GPU Kernel Summary* = top kernels. The committed baseline torch/HTA results in `results/profiles/<machine>/baseline/` stay as data |
+| `tools/profile.py --tool bench` | N timed runs of one config → `results/raw/<machine>/variants.csv` | not a profiler: the suites contain every stage; for an ad-hoc run, `uv run python -m hpc.train --config <cfg> --mode bench --suite <name> --repeat <r>` |
 | `tools/profile.py --tool pyspy` | py-spy flamegraph, launched under py-spy (start-up included) | `tools\capture.bat -Tool pyspy`: py-spy **attached** to a running training (steady state only, [§8](#8-py-spy--where-the-loaders-cpu-time-goes)) |
 | `analysis/compare.py` | baseline vs final: bench medians + "profile facts" (HTA idle %, top-3 nsys kernels, kernels launched) | bench half: `uv run python -m analysis.tables` (suite `stages`: `step x` per change and `vs baseline`, each model against its own baseline); profile facts: the numbers in each capture's `notes.md` |
 | `analysis/ncu.py` | from the ncu raw export: tensor + SIMT FLOPs, DRAM bytes, arithmetic intensity, achieved TFLOPS, tensor pipe %, SM/DRAM speed-of-light % | Nsight Compute Details page: Speed Of Light, Roofline charts (hover a point), Compute Workload Analysis; the script's per-kernel table |
-| `analysis/plots.py` `fig_kernel_roofline` | baseline and final kernels on the measured roofline | Nsight Compute roofline with *Add Baseline* (screenshot); measured ceilings in `results/figures/machine_roofline.png` |
+| `analysis/plots.py` `fig_kernel_roofline` | baseline and final kernels on the measured roofline | Nsight Compute roofline with *Add Baseline* (screenshot); measured ceilings in `results/figures/<machine>/machine_roofline.png` |
 | `tools/cold_cache_run.ps1` | elevated: empty the standby list, then one cold bench repeat, ×3 | `tools\capture.bat -Tool cold -RamMap <path>` ([§7b](#7-rammap--what-sits-in-ram-and-cold-cache-runs)) |

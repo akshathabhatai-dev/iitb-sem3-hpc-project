@@ -23,7 +23,7 @@ Config files follow the stages of the [proposal](docs/HPC-Capstone-Proposal.pdf)
 `final.toml` points at the last stage. `configs/resnet50/step1/s0_replay_gpu.toml` (one real batch
 replayed from GPU memory) is the one Step-1 diagnostic still used: it measures the GPU's demand in the
 final matrix. The other Step-1 diagnostics are finished and were removed; their settings are in every
-`results/raw/step1_*.csv` row and in git history. `configs/suites/` lists what runs together; the
+`results/raw/<machine>/step1_*.csv` row and in git history. `configs/suites/` lists what runs together; the
 data × compute matrix composes configs inline, e.g. `"stage1b_prefetch.toml + stage4a_channels_last.toml[compute]"`.
 
 ## Setup (Windows 11, NVIDIA GPU)
@@ -33,7 +33,7 @@ winget install --id=astral-sh.uv -e          # once
 uv sync --frozen                             # exact locked env: Python 3.12, torch 2.14.1+cu130, triton-windows 3.8
 uv run python -I tools/prepare_data.py       # Food-101 (~5 GB), SST-2, model weights -> data/ (git-ignored)
 uv run python -m tools.build_shards          # pre-resized WebDataset shards (one-off, ~12 min)
-uv run python -m hpc.env --check             # smoke tests -> results/machine/smoke.json
+uv run python -m hpc.env --check             # smoke tests -> results/machine/<machine>/smoke.json
 ```
 
 Without uv: `uv export --frozen > requirements.lock` and `pip install -r requirements.lock` into any Python 3.12 env (e.g. conda).

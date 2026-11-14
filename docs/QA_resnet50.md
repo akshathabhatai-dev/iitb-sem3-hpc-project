@@ -22,7 +22,7 @@ cv. Speed never comes from a profiled run: the profiler slows the run. Decision 
 [plan/2026-11-10-stages-suite-speedup.md](plan/2026-11-10-stages-suite-speedup.md).
 
 **Q: Do I comment out the other stages in the suite and uncomment them one by one?**
-No: `--only <model>/<stage>` keeps just the matching configs, and runs already in `results/raw/stages.csv` are skipped
+No: `--only <model>/<stage>` keeps just the matching configs, and runs already in `results/raw/rtx3000-ada-laptop_ultra9-185h/stages.csv` are skipped
 (same `config_hash` and repeat), so re-running never repeats finished work.
 
 ### Timing the baseline
@@ -35,7 +35,7 @@ start if it fails. `--force` skips the check, but such data is never valid.
 **Q: How do I time the baseline?**
 `uv run python -m hpc.bench --suite stages --only resnet50/baseline`. 5 runs, each a fresh process: warm-up until the
 GPU clock and temperature plateau, then a 60 s timed window (≥ 100 steps). It took ~17 min. Rows go to
-`results/raw/stages.csv`, one folder per run to `results/raw/runs/`.
+`results/raw/rtx3000-ada-laptop_ultra9-185h/stages.csv`, one folder per run to `results/raw/rtx3000-ada-laptop_ultra9-185h/runs/`.
 
 **Q: Where do I get how long the baseline took (mean, std)?**
 ```
@@ -210,7 +210,7 @@ In cmd, all four in one go:
 uv run python -m tools.warm_cache && uv run python -m tools.mb_loader --config configs/resnet50/baseline.toml && uv run python -m tools.mb_loader --config configs/resnet50/stage2a_uint8_gpu.toml --skip-stall && uv run python -m tools.mb_loader --config configs/resnet50/stage2b_shards.toml --skip-stall
 ```
 - **What it does:** for 0, 1, 2, 4, 6, 8, 10, 12, 16 and 20 workers, it measures how many images per second the CPU side
-  can deliver with no GPU work (20 s warm-up, 30 s counted). That is the loader's *supply* curve (`results/raw/loader_supply.csv`,
+  can deliver with no GPU work (20 s warm-up, 30 s counted). That is the loader's *supply* curve (`results/raw/rtx3000-ada-laptop_ultra9-185h/loader_supply.csv`,
   plus `loader_epoch_stall.csv` for the baseline: the first-batch stall at an epoch boundary with and without
   persistent workers). The 2a and 2b curves are kept for later stages, when a faster GPU needs more images per second.
 - **Why first:** `stage1a_workers.toml` had a provisional `num_workers = 8`. Every later stage inherits it, so changing it
@@ -286,7 +286,7 @@ Systems: the GPU gaps vanish; `cudaStreamSynchronize` is still there (removed in
 **Q: Should I re-time repeat 4?**
 Your call. It costs ~4 min; a normal run gives 80–81 img/s, which would move the baseline median from 79.7 to about
 80.5 (every later stage's `step x` divides by it). To do it, delete that run's row
-from `results/raw/stages.csv` (and its folder `results/raw/runs/baseline-r4-20261110-110907/`), then run
+from `results/raw/rtx3000-ada-laptop_ultra9-185h/stages.csv` (and its folder `results/raw/rtx3000-ada-laptop_ultra9-185h/runs/baseline-r4-20261110-110907/`), then run
 `uv run python -m hpc.bench --suite stages --only resnet50/baseline`: only the missing repeat runs. Do it before or after
 the calibration, not during.
 
@@ -323,7 +323,7 @@ cpu_pct_mean`):
 | CPU (whole machine) | 43 % | 8.8 % | −80 % |
 
 On this laptop the CPU and GPU share one power budget, and the GPU's power limit rises when the CPU is idle (the limit
-moves within 35–50 W; `results/machine/reference.json`). In the baseline, PyTorch's thread pool spun through every
+moves within 35–50 W; `results/machine/rtx3000-ada-laptop_ultra9-185h/reference.json`). In the baseline, PyTorch's thread pool spun through every
 `load` and used up to 75 % of the CPU, so the GPU got 35–40 W. In stage 1a the workers do the same decoding with one
 thread each, the CPU drops to 9 %, the GPU gets ~48 W, its clock rises 14 % and the kernels run faster.
 
@@ -351,7 +351,7 @@ The same four passes as the baseline, with the capture's `Before -> after` table
    GPU busy 72.6 → 95.2 %, idle gaps ≥ 100 ms 19 → 0, load share 25.9 → 0.1 % (1 ms). The *CPU (22)* row is nearly flat:
    the thread-pool spin is gone, which is what gave the GPU its extra power.
 2. *What's left outside the kernels?* ~5 % of the step. The H2D copy (the green tick on the CUDA HW *Memory* row): 38.5
-   MB in 15.5 ms ≈ 2.5 GB/s, a quarter of the link's measured 10–12 GB/s (`results/machine/ceilings.json`), because it
+   MB in 15.5 ms ≈ 2.5 GB/s, a quarter of the link's measured 10–12 GB/s (`results/machine/rtx3000-ada-laptop_ultra9-185h/ceilings.json`), because it
    copies from unpinned shared memory on the default stream, so the kernels wait for it. And a slit after each sync:
    the main thread's *CUDA API* row is now almost all `cudaStreamSynchronize`, the CPU waiting ~95 % of the step, so
    **the CPU is no longer the bottleneck**. The slit is wider under the profiler; in the suite, step (567 ms) and GPU
@@ -421,7 +421,7 @@ copies batch i+1 while batch i computes.
 
 > **Superseded (2026-11-14).** The timing and readings in this section measured a prefetcher whose copy never
 > overlapped compute (see [The step-boundary gap](#the-step-boundary-gap-2026-11-14)).
-> Those 5 rows moved to `results/raw/stages_1b_waitstream.csv`; 1b is re-timed after the fix.
+> Those 5 rows moved to `results/raw/rtx3000-ada-laptop_ultra9-185h/stages_1b_waitstream.csv`; 1b is re-timed after the fix.
 
 **Q: I timed it (`uv run python -m hpc.bench --suite stages --only resnet50/stage1b_prefetch`). What did it buy?**
 `uv run python -m analysis.tables --stage resnet50/stage1b_prefetch`: **116.7 img/s against 1a's 113.3: step x 1.03
@@ -504,7 +504,7 @@ Dev run through `hpc.train` (`--force`, not data): step − GPU 6.5 → 1.1 ms; 
 Pinned memory alone: the copy got 2.6× faster (15.5 → 6.0 ms) and the two pageable-copy syncs per step went away, but
 the copy stayed on the critical path. That is the +3 %. The speedup matched the predicted ceiling, which hid the
 problem: check the mechanism in the profile, not only the number (PROFILING_CONCEPTS §5). The 5 rows are kept in
-`results/raw/stages_1b_waitstream.csv` (`uv run python -m tools.query_results --suite stages_1b_waitstream --summary`);
+`results/raw/rtx3000-ada-laptop_ultra9-185h/stages_1b_waitstream.csv` (`uv run python -m tools.query_results --suite stages_1b_waitstream --summary`);
 capture `20261110-1832` is the before-fix evidence (note at the top of its `notes.md`).
 
 **Q: Should I run the bench now?**
@@ -554,8 +554,8 @@ or another program using the GPU). Not data about 1b (L5 §3.4: σ = interferenc
 prediction: 543 ms per step (GPU 542 + ~1 ms), ~118 img/s, step x ≈ 118 / 113.3 = 1.04, with cv ~0.1 %.
 
 **Q: What do I do with repeats 1 and 4?**
-Re-time them: delete their two rows from `results/raw/stages.csv` and their folders
-`results/raw/runs/stage1b_prefetch-r1-20261114-131503/` and `stage1b_prefetch-r4-20261114-132359/`, then, machine idle (no Nsight GUI,
+Re-time them: delete their two rows from `results/raw/rtx3000-ada-laptop_ultra9-185h/stages.csv` and their folders
+`results/raw/rtx3000-ada-laptop_ultra9-185h/runs/stage1b_prefetch-r1-20261114-131503/` and `stage1b_prefetch-r4-20261114-132359/`, then, machine idle (no Nsight GUI,
 no sleep/lock), run `uv run python -m hpc.bench --suite stages --only resnet50/stage1b_prefetch`: only the two missing
 repeats run (~8 min). Then `uv run python -m analysis.tables --stage resnet50/stage1b_prefetch`, and re-capture
 `tools\capture.bat -Stage stage1b_prefetch -Tool nsys` so `notes.md`'s Before -> after quotes the clean step x.

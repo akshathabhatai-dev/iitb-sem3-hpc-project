@@ -8,7 +8,7 @@ vs the uint8 variant. 1 / (ms per image) is the per-worker supply ceiling the
 loader can never beat; the worker sweep in Step 2 tests how close N workers get
 to N x this.
 
-Outputs: results/raw/machine_decode.csv
+Outputs: results/raw/<machine>/machine_decode.csv
 """
 
 from __future__ import annotations
@@ -22,7 +22,8 @@ import torch
 from PIL import Image
 from torchvision.io import decode_jpeg
 
-from hpc import DATA, RESULTS
+from hpc import DATA
+from hpc.machine import raw_dir
 from hpc.data.vision import make_transform, read_split
 from hpc.env import fingerprint
 from hpc.results import append_rows
@@ -77,7 +78,7 @@ def main() -> None:
                      "mean_kb": float(np.mean([len(b) for b in data.values()]) / 1024),
                      "git_sha": fp["git_sha"]})
         print(f"{name:28s} {med:6.2f} ms median  -> {1e3 / mean:6.1f} img/s per core")
-    append_rows(RESULTS / "raw" / "machine_decode.csv", rows)
+    append_rows(raw_dir() / "machine_decode.csv", rows)
 
 
 if __name__ == "__main__":

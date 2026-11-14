@@ -8,7 +8,7 @@ fits Amdahl's law S(p) = 1 / ((1 - f) + f / p), and gives the CPU-vs-GPU context
 for the GPU ladder. Thread counts run ascending then descending so turbo/thermal
 drift shows up as a gap between the two passes rather than as bias.
 
-Outputs: results/raw/cpu_threads.csv, results/machine/ceilings.json ("cpu_threads")
+Outputs: results/raw/<machine>/cpu_threads.csv, results/machine/<machine>/ceilings.json ("cpu_threads")
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ import timm
 import torch
 from torch import nn
 
-from hpc import RESULTS
+from hpc.machine import machine_dir, raw_dir
 from hpc.env import fingerprint
 from hpc.results import append_rows, update_json
 
@@ -75,8 +75,8 @@ def main() -> None:
     for r in rows:
         r["speedup"] = r["images_per_s"] / t1
         r["efficiency"] = r["speedup"] / r["threads"]
-    append_rows(RESULTS / "raw" / "cpu_threads.csv", rows)
-    update_json(RESULTS / "machine" / "ceilings.json", {"cpu_threads": {
+    append_rows(raw_dir() / "cpu_threads.csv", rows)
+    update_json(machine_dir() / "ceilings.json", {"cpu_threads": {
         "measured": fp["timestamp"], "best_images_per_s": best, "amdahl_parallel_fraction": f,
         "amdahl_intercept": float(c), "max_speedup_bound": 1 / (1 - f) if f < 1 else None}})
     print(f"Amdahl parallel fraction f = {f:.3f}  (speedup bound {1 / (1 - f):.1f}x)")

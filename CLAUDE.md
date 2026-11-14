@@ -7,7 +7,7 @@ optimisation is a config file whose diff from its parent *is* the optimisation. 
 
 ## Skills (`.claude/skills/`): load the matching one instead of rereading code and docs
 
-- Questions about measured results: `results-query` (`tools/query_results.py`; never Read `results/raw/*.csv`).
+- Questions about measured results: `results-query` (`tools/query_results.py`; never Read `results/raw/<machine>/*.csv`).
 - New or changed stage config: `add-stage`.
 - Dev runs, smoke tests, pipeline/env checks, reading failures: `quick-bench`.
 - Profiling captures, or editing `tools/capture.ps1` / `profile_run.py` / `venv_exec.py`: `profiling-capture`.
@@ -31,14 +31,17 @@ optimisation is a config file whose diff from its parent *is* the optimisation. 
 - Commit result CSVs; never commit large traces (`*.nsys-rep`, `*.ncu-rep`, torch traces).
 - Suites are for timing only; profiling is `tools\capture.bat` + the Nsight GUI, and no Python is re-added for what Nsight shows.
 - `docs/RUNBOOK.md` (timing) and `docs/GUIDE_resnet50.md` / `docs/GUIDE_bert.md` (profiling) are the evaluation procedure; keep them in sync.
-- Step-1 diagnostics are removed except `configs/resnet50/step1/s0_replay_gpu.toml` (GPU-demand line of the final matrix); their settings live in `results/raw/step1_*.csv` rows and git history. No overlay files: compose inline in suites.
+- Step-1 diagnostics are removed except `configs/resnet50/step1/s0_replay_gpu.toml` (GPU-demand line of the final matrix); their settings live in `results/raw/<machine>/step1_*.csv` rows and git history. No overlay files: compose inline in suites.
 
 ## Architecture
 
 - `hpc/config.py`: TOML configs with `inherits` (string or list, deep-merged; `meta` stripped). `load()` also
   accepts inline compositions `"a.toml + b.toml[compute]"`, where `[section]` keeps only that table. `config_hash`
   (SHA-1 of everything except `meta`) is the identity of a run: `hpc.bench` skips `(config_hash, repeat)` pairs
-  already in `results/raw/<suite>.csv`, so renaming a file keeps its rows, but changing any resolved key re-runs it.
+  already in `results/raw/<machine>/<suite>.csv`, so renaming a file keeps its rows, but changing any resolved key re-runs it.
+- `hpc/machine.py`: `machine_id()` = `<gpu>_<cpu>` slug (`HPC_MACHINE` overrides); `raw_dir()`, `machine_dir()`,
+  `summary_dir()`, `profiles_dir()` put every result under `results/<kind>/<machine>/`, so each machine benches,
+  skips and compares only its own runs, and keeps its own pre-flight reference and ceilings.
 - Config tables: `[run]` (model, batch, lr, seed), `[data]` (source, workers, pinning, transfer, prefetcher),
   `[compute]` (precision, channels_last, compile, cudnn_benchmark, sync_every_step, fused_optimizer), `[bench]`
   (warmup/window protocol). Only `baseline.toml` is a full config; every stage overrides a few keys.
@@ -46,7 +49,7 @@ optimisation is a config file whose diff from its parent *is* the optimisation. 
   FLOPs counted eagerly), warms up until `plateaued()` (SM clock and temperature agree across half-windows), then
   runs a timed window with `StepTimer` (CUDA events per phase, read back after the window so no syncs are added)
   plus NVML `Telemetry`, and appends one wide row (fingerprint + preflight + flattened config + metrics). `converge`
-  trains with an LR schedule and writes to `results/raw/converge.csv`. `--set section.key=value` overrides keys.
+  trains with an LR schedule and writes to `results/raw/<machine>/converge.csv`. `--set section.key=value` overrides keys.
 - `hpc/bench.py`: runs a suite (`configs/suites/<name>.toml`: `configs`, `repeats`, `warm_cache`, cooldown
   settings, `extra_args`) round-robin across configs, one fresh `hpc.train` subprocess per run, with a GPU
   cooldown gate between runs. `--only <substr>` keeps matching configs (how `stages` is timed one stage at a time).
@@ -63,7 +66,7 @@ optimisation is a config file whose diff from its parent *is* the optimisation. 
   `h2d`, `fwd`, `bwd`, `opt`; the profiling guides rely on these names).
 - `tools/`: microbenchmarks (`mb_*`), data prep, `max_batch`, smoke and pipeline checks, `query_results`, and the
   profiling launcher (`capture.ps1` -> `profile_run.py` via `venv_exec.py`). `analysis/` builds tables and plots
-  from `results/raw/*.csv`.
+  from `results/raw/<machine>/*.csv`.
 
 ## Plans
 
@@ -75,4 +78,5 @@ optimisation is a config file whose diff from its parent *is* the optimisation. 
 - `hpc/` audit, unreached code paths removed: [docs/plan/2026-10-24-hpc-dead-code.md](docs/plan/2026-10-24-hpc-dead-code.md)
 - One capture script instead of pasted snippets, step-by-step guide walkthroughs: [docs/plan/2026-10-25-capture-script.md](docs/plan/2026-10-25-capture-script.md)
 - One `stages` suite (every stage × 5 runs, timed stage by stage with `hpc.bench --only`) replaces step2_data / step3_compute / final; each change's speedup over the stage it inherits (`analysis.tables --stage`) and a profile Before -> after in every nsys notes.md: [docs/plan/2026-11-10-stages-suite-speedup.md](docs/plan/2026-11-10-stages-suite-speedup.md)
-- Stage 1b's copy never overlapped: `StreamPrefetcher` waits before queuing the next copy (Apex order), `StepTimer` launches a tiny kernel before its first event (a timing event after `loss.item()` queued behind the upload); the 5 pre-fix 1b rows moved to `results/raw/stages_1b_waitstream.csv`, 1b re-timed: [docs/plan/2026-11-14-stream-prefetcher-wait-order.md](docs/plan/2026-11-14-stream-prefetcher-wait-order.md)
+- Stage 1b's copy never overlapped: `StreamPrefetcher` waits before queuing the next copy (Apex order), `StepTimer` launches a tiny kernel before its first event (a timing event after `loss.item()` queued behind the upload); the 5 pre-fix 1b rows moved to `results/raw/<machine>/stages_1b_waitstream.csv`, 1b re-timed: [docs/plan/2026-11-14-stream-prefetcher-wait-order.md](docs/plan/2026-11-14-stream-prefetcher-wait-order.md)
+- Results per machine (`hpc/machine.py`, `results/<kind>/<machine>/`): a second laptop no longer skips runs or compares against the first one's; existing data split by GPU and commit author (RTX 3000 Ada vs RTX 4060): [docs/plan/2026-11-14-per-machine-results.md](docs/plan/2026-11-14-per-machine-results.md)

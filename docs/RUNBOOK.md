@@ -42,22 +42,39 @@ one `tools\capture.bat` command per capture, then the GUI, following [GUIDE_resn
    **Done when** `"preflight_failures": ""`. If it fails: plug in AC / fix the power mode.
    If the hardware or power settings changed, re-record with `uv run python -m hpc.env --record-reference`.
 
+### On a new machine (once)
+
+Results are kept per machine: `uv run python -m hpc.machine --describe` prints this machine's id (`<gpu>_<cpu>`,
+e.g. `rtx4060-laptop_ultra9-185h`) and the other machines that have results in the repo. Every machine has its own
+`results/raw/<machine>/`, `results/machine/<machine>/`, `results/summary/<machine>/`, `results/profiles/<machine>/`
+and `results/figures/<machine>/`. `hpc.bench` skips only the runs measured **on this machine**, and `analysis.tables`,
+`query_results` and `capture.bat` compare only this machine's runs (`--machine <id>` reads another machine's).
+
+1. Do steps 1-2 above, then `uv run python -m hpc.env --check` (smoke tests).
+2. `uv run python -m hpc.env --record-reference` (on AC, idle, Best performance): the pre-flight reference for this
+   machine. Until it exists the gate fails with `no reference recorded for machine <id>`.
+3. Measure this machine's ceilings (`% peak` stays blank until then): `uv run python -m tools.mb_roofline`,
+   `tools.mb_pcie`, `tools.mb_cpu_threads` (section 1.3).
+4. Time the stages from section 3. Nothing is skipped because another machine already measured it.
+
+`HPC_MACHINE=<id>` overrides the id, for example to tell two identical laptops apart.
+
 ---
 
 ## 1. Finish the baseline (Step 1) — ~1.5 h attended + ~2 h unattended
 
-Already measured (do not redo): baseline throughput + stall ladder (`results/raw/step1_*.csv`),
-torch.profiler + HTA (`results/profiles/baseline/*/torch/`), padding stats (`results/raw/padding.csv`,
+Already measured (do not redo): baseline throughput + stall ladder (`results/raw/<machine>/step1_*.csv`),
+torch.profiler + HTA (`results/profiles/<machine>/baseline/*/torch/`), padding stats (`results/raw/<machine>/padding.csv`,
 `padding_lengths.csv`; regenerate with `uv run python -m tools.mb_padding`).
 
 | # | What | Command | Time | Output |
 |---|---|---|---|---|
-| 1.1 | Baseline profile, ResNet-50 (nsys, ncu top-3, RAMMap standby screenshot, py-spy) | `tools\capture.bat -Stage baseline -Tool nsys`, then `-Tool ncu`, `-Tool pyspy`; [GUIDE_resnet50.md](GUIDE_resnet50.md) §4, §5, §7a, §8 | ~20 min | `results/profiles/baseline/resnet50/<tool>/<stamp>/` |
-| 1.2 | Same for BERT (nsys, ncu top-3) | `tools\capture.bat -Model bert -Stage baseline -Tool nsys`, then `-Tool ncu`; [GUIDE_bert.md](GUIDE_bert.md) §4, §5 | ~10 min | `results/profiles/baseline/bert/...` |
-| 1.3 | CPU multithreading: thread-scaling curve + Amdahl fit | `uv run python -m tools.mb_cpu_threads` | ~15 min | `results/raw/cpu_threads.csv`, `ceilings.json` |
-| 1.4 | Max batch per precision (memory efficiency) | see block below | ~15 min | `results/raw/max_batch.csv` |
-| 1.5 | Convergence references (unattended) | see block below | ~2 h | `results/raw/converge.csv` |
-| 1.6 | Cold-cache run (stall ladder S3), **elevated window** | `tools\capture.bat -Stage baseline -Tool cold -RamMap "D:\Software\RAMMap\RAMMap.exe"` ([GUIDE_resnet50.md](GUIDE_resnet50.md) §7b) | ~15 min | `results/raw/step1_cold.csv`; pointer `results/profiles/baseline/resnet50/cold/<stamp>/notes.md` |
+| 1.1 | Baseline profile, ResNet-50 (nsys, ncu top-3, RAMMap standby screenshot, py-spy) | `tools\capture.bat -Stage baseline -Tool nsys`, then `-Tool ncu`, `-Tool pyspy`; [GUIDE_resnet50.md](GUIDE_resnet50.md) §4, §5, §7a, §8 | ~20 min | `results/profiles/<machine>/baseline/resnet50/<tool>/<stamp>/` |
+| 1.2 | Same for BERT (nsys, ncu top-3) | `tools\capture.bat -Model bert -Stage baseline -Tool nsys`, then `-Tool ncu`; [GUIDE_bert.md](GUIDE_bert.md) §4, §5 | ~10 min | `results/profiles/<machine>/baseline/bert/...` |
+| 1.3 | CPU multithreading: thread-scaling curve + Amdahl fit | `uv run python -m tools.mb_cpu_threads` | ~15 min | `results/raw/<machine>/cpu_threads.csv`, `ceilings.json` |
+| 1.4 | Max batch per precision (memory efficiency) | see block below | ~15 min | `results/raw/<machine>/max_batch.csv` |
+| 1.5 | Convergence references (unattended) | see block below | ~2 h | `results/raw/<machine>/converge.csv` |
+| 1.6 | Cold-cache run (stall ladder S3), **elevated window** | `tools\capture.bat -Stage baseline -Tool cold -RamMap "D:\Software\RAMMap\RAMMap.exe"` ([GUIDE_resnet50.md](GUIDE_resnet50.md) §7b) | ~15 min | `results/raw/<machine>/step1_cold.csv`; pointer `results/profiles/<machine>/baseline/resnet50/cold/<stamp>/notes.md` |
 
 ```powershell
 # 1.4 max batch (ResNet already has fp32_ieee; BERT already has fp32_ieee)
@@ -95,7 +112,7 @@ uv run python -m tools.mb_loader --config configs/resnet50/baseline.toml
 uv run python -m tools.mb_loader --config configs/resnet50/stage2a_uint8_gpu.toml --skip-stall
 uv run python -m tools.mb_loader --config configs/resnet50/stage2b_shards.toml --skip-stall
 ```
-(~10 min each; `results/raw/loader_supply.csv`, `loader_epoch_stall.csv`.) Run `uv run python -m tools.warm_cache`
+(~10 min each; `results/raw/<machine>/loader_supply.csv`, `loader_epoch_stall.csv`.) Run `uv run python -m tools.warm_cache`
 first (mb_loader does not warm the cache) and keep the machine idle (the sweep is CPU-bound). Pick the
 smallest worker count, in the efficient part of the curve, whose supply covers the GPU demand of every stage
 that inherits it with a wide margin (≥ ~3×): the FP32 demand (~110 img/s) on the `baseline` and `stage2a` curves,
@@ -130,7 +147,7 @@ its 5 runs.
 
 First prove the optimised pipelines feed the model the same data (seconds, no benchmarking). It checks GPU
 vs CPU normalisation, the shard and file splits, BERT padding/bucket token ids, and writes sample grids to
-`results/figures/checks/` to look at. **Exit code 0 is required** before the suite numbers mean anything.
+`results/figures/<machine>/checks/` to look at. **Exit code 0 is required** before the suite numbers mean anything.
 Check 4 (BERT) loads SST-2 through pyarrow, so it fails while Smart App Control blocks pyarrow
 ([GUIDE_bert.md](GUIDE_bert.md) §8).
 ```powershell
@@ -144,7 +161,7 @@ uv run python -m analysis.tables --stage resnet50/stage1a_workers             # 
 ```
 3. Profile it: [GUIDE_resnet50.md](GUIDE_resnet50.md) / [GUIDE_bert.md](GUIDE_bert.md) §2. The nsys capture's
    `notes.md` opens with the same speedup and the profile numbers next to the previous stage's.
-4. Next stage. Runs already in `results/raw/stages.csv` are skipped, so `--only` runs just the new stage's 5 repeats.
+4. Next stage. Runs already in `results/raw/<machine>/stages.csv` are skipped, so `--only` runs just the new stage's 5 repeats.
    `--dry-run` shows what would run.
 
 **Or all at once**, overnight: `uv run python -m hpc.bench --suite stages`. The 21 stages are interleaved round-robin
@@ -162,7 +179,7 @@ They should agree within ~2–3 %. If not, find out why before going on (power m
 as "no measurable change".
 
 **The whole table**: `uv run python -m analysis.tables` (suite `stages`; columns `previous`, `step x`,
-`vs baseline`, `run_cv`; also writes `results/summary/stages.csv`).
+`vs baseline`, `run_cv`; also writes `results/summary/<machine>/stages.csv`).
 
 Write the **"why ~1.8× and not 2×"** analysis from `stage3b_tf32` → `stage3c_bf16`: its `step x`, the per-phase times
 (`uv run python -m tools.query_results --suite stages --config resnet50/stage3b resnet50/stage3c --cols samples_per_s fwd_ms_mean bwd_ms_mean opt_ms_mean --summary`),
@@ -171,7 +188,7 @@ and the GEMM/conv vs element-wise time shares from the `stage3c_bf16` nsys captu
 While Smart App Control is on, the compile stages (4b, 4c) and every BERT stage fail ([GUIDE_bert.md](GUIDE_bert.md)
 §8). The suite records the failures and carries on; once it's off, the same command runs only what is missing.
 
-**Done when**: 21 stages × 5 runs in `results/raw/stages.csv`, `run_cv` ≤ ~3 % for every stage, the drift check
+**Done when**: 21 stages × 5 runs in `results/raw/<machine>/stages.csv`, `run_cv` ≤ ~3 % for every stage, the drift check
 agrees, every stage profiled per the guides' §6, `results/notes/stages.md` written (per stage: its `step x` and what the
 profile shows) → commit, `git tag v1-stages`.
 
@@ -186,7 +203,7 @@ bottleneck moving: faster compute only pays once the loader keeps up.
 uv run python -m hpc.bench --suite final_matrix          # 11 configs x 3 repeats
 uv run python -m analysis.tables --suite final_matrix
 ```
-**Done when**: 33 runs in `results/raw/final_matrix.csv`, `run_cv` ≤ ~3 % → commit.
+**Done when**: 33 runs in `results/raw/<machine>/final_matrix.csv`, `run_cv` ≤ ~3 % → commit.
 
 ---
 
@@ -204,7 +221,7 @@ uv run python -m hpc.train --config configs/bert/final.toml --mode converge --ep
 uv run python -m analysis.tables                   # every stage: step x and vs baseline, per model
 uv run python -m analysis.plots
 ```
-**Done when**: every figure in `results/figures/` renders and has been looked at, final accuracy is
+**Done when**: every figure in `results/figures/<machine>/` renders and has been looked at, final accuracy is
 within ±1 pp of the baseline reference, `results/notes/final.md` written → commit, `git tag v2-final`.
 
 ---
@@ -213,7 +230,7 @@ within ±1 pp of the baseline reference, `results/notes/final.md` written → co
 
 `tools\capture.bat [-Model bert] -Stage <any config in configs/<model>/> -Tool nsys|ncu|pyspy|recompiles`, then the
 GUI steps of [GUIDE_resnet50.md](GUIDE_resnet50.md) or [GUIDE_bert.md](GUIDE_bert.md) §4–§5. Every capture gets its
-own time-stamped folder (`results/profiles/<stage>/<model>/<tool>/<stamp>/`) with `notes.md`, so repeat as often as
+own time-stamped folder (`results/profiles/<machine>/<stage>/<model>/<tool>/<stamp>/`) with `notes.md`, so repeat as often as
 needed. `-DryRun` shows the commands without running them. `tools\capture.bat -Stage <stage> -Tool compare` re-prints a
 capture's "Before -> after" (e.g. once its suite runs have finished). For an extra timed run of one stage outside a
 suite: `uv run python -m hpc.train --config configs/resnet50/final.toml --mode bench --suite variants --repeat 0`.

@@ -25,6 +25,7 @@ from pathlib import Path
 import pandas as pd
 
 from hpc import RESULTS, ROOT
+from hpc.machine import raw_dir
 from hpc.config import load
 
 SMOKE_SET = ["bench.warmup_min_s=2", "bench.warmup_max_s=8", "bench.plateau_span_s=2",
@@ -64,7 +65,7 @@ def run_one(spec: str, timeout: int) -> dict:
     except subprocess.TimeoutExpired:
         code, tail = -1, f"timeout after {timeout}s"
     out = {"config": spec, "seconds": round(time.perf_counter() - t0), "ok": False, "note": ""}
-    csv = RESULTS / "raw" / "smoke.csv"
+    csv = raw_dir() / "smoke.csv"
     if code == 0 and csv.exists():
         df = pd.read_csv(csv)
         rows = df[df["config_file"] == cfg["meta"]["file"]]
@@ -77,9 +78,9 @@ def run_one(spec: str, timeout: int) -> dict:
             out["note"] = "no result row"
     else:
         out["note"] = f"exit {code}: " + tail.strip().splitlines()[-1][:200] if tail.strip() else f"exit {code}"
-        (RESULTS / "raw" / "smoke_failures").mkdir(parents=True, exist_ok=True)
+        (raw_dir() / "smoke_failures").mkdir(parents=True, exist_ok=True)
         safe = cfg["meta"]["name"].replace("+", "_")
-        (RESULTS / "raw" / "smoke_failures" / f"{safe}.log").write_text(tail, encoding="utf-8")
+        (raw_dir() / "smoke_failures" / f"{safe}.log").write_text(tail, encoding="utf-8")
     return out
 
 
@@ -96,16 +97,16 @@ def converge_smoke(spec: str, timeout: int) -> dict:
 
 
 def cleanup() -> None:
-    shutil.rmtree(RESULTS / "raw" / "runs_smoke", ignore_errors=True)
-    csv = RESULTS / "raw" / "smoke.csv"
+    shutil.rmtree(raw_dir() / "runs_smoke", ignore_errors=True)
+    csv = raw_dir() / "smoke.csv"
     if csv.exists():
         for run_id in pd.read_csv(csv)["run_id"]:
-            shutil.rmtree(RESULTS / "raw" / "runs" / run_id, ignore_errors=True)
+            shutil.rmtree(raw_dir() / "runs" / run_id, ignore_errors=True)
         csv.unlink()
-    conv = RESULTS / "raw" / "converge_smoke.csv"
+    conv = raw_dir() / "converge_smoke.csv"
     if conv.exists():
         for run_id in pd.read_csv(conv)["run_id"].unique():
-            shutil.rmtree(RESULTS / "raw" / "runs" / run_id, ignore_errors=True)
+            shutil.rmtree(raw_dir() / "runs" / run_id, ignore_errors=True)
         conv.unlink()
 
 

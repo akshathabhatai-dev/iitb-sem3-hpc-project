@@ -1,6 +1,6 @@
 """Compact view of a results CSV: per-run rows plus mean and spread across repeats.
 
-    uv run python -m tools.query_results --list                          # results/raw/*.csv with row counts
+    uv run python -m tools.query_results --list                          # this machine's CSVs with row counts
     uv run python -m tools.query_results --suite step1_replay
     uv run python -m tools.query_results --suite stages --config resnet50/ --summary
     uv run python -m tools.query_results --suite stages --cols samples_per_s h2d_ms_mean fwd_ms_mean
@@ -10,6 +10,7 @@ Configs are identified by config_file (as in analysis.tables: "resnet50/baseline
 "resnet50/baseline + resnet50/stage4a_channels_last[compute]"), because names like s0_synthetic_gpu
 repeat across models. --config filters by substring (several = OR). The FIRST column also gets
 min / max / cv across repeats in the summary; the others get the mean.
+Reads this machine's results/raw/<machine>/ (hpc.machine); --machine <id> reads another machine's.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ import sys
 import pandas as pd
 
 from hpc import RESULTS
+from hpc.machine import known_machines, machine_id, raw_dir
 
 DEFAULT_COLS = ["samples_per_s", "step_ms_p50", "data_wait_frac", "gpu_span_frac", "achieved_tflops",
                 "sm_clock_median", "power_mean_w", "power_limit_mean_w", "temp_max", "cpu_pct_mean"]
@@ -30,15 +32,20 @@ def short_name(config_file: str) -> str:
     return " + ".join(p.strip().removeprefix("configs/").replace(".toml", "") for p in str(config_file).split("+"))
 
 
-def list_csvs() -> None:
-    for p in sorted((RESULTS / "raw").glob("*.csv")):
+def list_csvs(machine: str) -> None:
+    print(f"machine {machine} (results/raw/{machine}/)")
+    for p in sorted(raw_dir(machine).glob("*.csv")):
         n = sum(1 for _ in open(p, encoding="utf-8", errors="replace")) - 1
         print(f"{p.stem:28s} {n:5d} rows")
+    others = [m for m in known_machines() if m != machine]
+    if others:
+        print("other machines (--machine): " + ", ".join(others))
 
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--suite", help="results/raw/<suite>.csv")
+    ap.add_argument("--suite", help="results/raw/<machine>/<suite>.csv")
+    ap.add_argument("--machine", default=None, help="another machine's results (default: this machine)")
     ap.add_argument("--config", nargs="*", default=[], help="substring filter on the config name (OR)")
     ap.add_argument("--cols", nargs="*", default=None, help="columns to show instead of the defaults")
     ap.add_argument("--summary", action="store_true", help="only the per-config summary, no per-run rows")
@@ -47,12 +54,13 @@ def main() -> None:
                     help="print the suite's column names (optionally only those containing SUBSTR)")
     args = ap.parse_args()
 
+    machine = args.machine or machine_id()
     if args.list:
-        list_csvs()
+        list_csvs(machine)
         return
     if not args.suite:
         ap.error("--suite is required (or --list)")
-    path = RESULTS / "raw" / f"{args.suite}.csv"
+    path = raw_dir(machine) / f"{args.suite}.csv"
     if not path.exists():
         sys.exit(f"no {path.relative_to(RESULTS.parent).as_posix()}; --list shows what exists")
     df = pd.read_csv(path, low_memory=False)
