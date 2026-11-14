@@ -1,7 +1,7 @@
 {
   "permissions": {
     "deny": [
-      "Read(./data/**)",
+      "Read(/data/**)",
       "Read(./.venv/**)",
       "Read(./results/raw/runs/**)",
       "Read(./results/raw/runs_smoke/**)",

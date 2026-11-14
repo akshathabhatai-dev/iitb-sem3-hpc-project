@@ -167,6 +167,15 @@ move it?", not "how do I rewrite it".
   accumulation) and the non-matmul share keep it below 2×.
 - **Bandwidth-bound work does not scale with threads** (W3 §17.3, SAXPY flat from 1 to 8 threads): measure intensity
   before tuning parallelism.
+- **A second stream is not yet overlap** (P §20: streams only *allow* concurrency). Two ways it silently
+  serialises here, both found in ResNet 1b (2026-11-14): (1) `wait_stream(side)` waits for *everything* queued on the
+  side stream, so calling it after batch i+1's copy is queued makes batch i wait for that copy too (wait first, then
+  queue the next copy: the Apex prefetcher order); (2) the measurement itself: a CUDA timing event recorded right
+  after the copy is queued, when the compute stream's last operation was `loss.item()`'s device-to-host copy, queues
+  behind the 6 ms upload, and the kernels behind it wait (`StepTimer` now launches a one-element kernel first). How
+  to tell: in nsys, *GPU utilisation* (kernels or copies) − *GPU busy* (kernels) = time a copy runs alone; in the
+  suite, `step_ms_p50` − `gpu_step_ms_p50`. Both should be ~0 when the copy is hidden. The observer can change the
+  observed (P §2): check a timing tool against a run without it.
 - **Units**: PCIe in GB/s vs network in Gb/s, a factor of 8 (P §20, L4 §18.1).
 - **On a laptop, CPU load slows the GPU.** CPU and GPU share one power budget: the GPU's power limit moves within
   35–50 W and rises when the CPU is idle (L3 §6.1 power budgets). Wasted CPU work (spinning) therefore costs GPU
@@ -238,7 +247,7 @@ direction: guide §6.
 | Stage | Concept (source) | Expected evidence |
 |---|---|---|
 | ResNet 1a `workers` | the decode is a serial section; parallelise it **one level up**, across images in worker processes, not inside each tiny per-image op (P §11.2 call-count rule; L5 §8.2–8.3; L3 §5). Choose `num_workers` from the supply curve (`tools.mb_loader`) read as a scaling study (efficiency, Karp–Flatt, L4 §9, §12.1; cores, W3 §2.5), but decide by supply against GPU demand: once supply exceeds demand the GPU is the critical path (L5 §8.2) | GPU gaps shrink or vanish; `load` on the main thread becomes a short wait; GPU time per step unchanged. Ceiling = overlap bound (§3) |
-| ResNet 1b `prefetch` | pinned memory + a side stream make the copy asynchronous so it overlaps compute (L3 §14.2, P §20) | copies leave stream 7; data-wait ~0 |
+| ResNet 1b `prefetch` | pinned memory + a side stream make the copy asynchronous so it overlaps compute (L3 §14.2, P §20); the compute stream waits only for its own batch's copy (§5 "a second stream is not yet overlap") | copies leave stream 7; data-wait ~0; no GPU gap at the step boundary (utilisation − busy ≈ 0) |
 | ResNet 2a `uint8_gpu` | move fewer bytes (4× smaller batch over PCIe) and move normalisation onto the GPU (L3 §14 golden rule) | H2D size /4; less CPU time per image |
 | ResNet 2b `shards` | the I/O wall: a few large sequential reads instead of one file per image, and pre-resized JPEGs (less to decode) (W1 §6.3, L5 §7.3) | warm ≈ same while loading is already hidden behind compute; cold runs much faster (guide §7b) |
 | 3a `nosync` (both) | the `.item()` trap removed; the CPU can run ahead like the "waiter at the ticket rail" (L3 §14.2, L4 §3.1) | `cudaStreamSynchronize` blocks disappear; small gain once loading already overlaps |
@@ -305,5 +314,11 @@ resnet50/baseline`); capture `results/profiles/baseline/resnet50/nsys/20261110-1
   `cudaStreamSynchronize` ~95 % of each step: now kernel-bound. Convolutions 52 % (FP32, tensor pipe idle),
   BatchNorm 21 %, elementwise ~22 %; outside the kernels only the 16 ms pageable H2D copy (~2.5 GB/s of a 10–12 GB/s
   link) and the sync slit.
+- **Stage 1b's first timing measured a copy that never overlapped** (`nsys/20261110-1832`): a ~6 ms GPU gap at
+  every step boundary, with the copy inside it. Its +3 % came from pinned memory (copy 15.5 → 6.0 ms), not from
+  overlap. Two causes (§5 "a second stream is not yet overlap"): the prefetcher waited for the next batch's copy, and
+  the suite's timing events, recorded after `loss.item()`, queued behind the upload. Fixed and checked with
+  torch.profiler: copy hidden 0 % → 91 %, boundary gap ~8 → ~1.2 ms, step − GPU 6.5 → 1.1 ms. Lesson: an
+  optimisation's *mechanism* must be seen in the profile, not inferred from a speedup that matches the ceiling.
 
 The full question-and-answer record of this stage (commands, numbers, decisions): [QA_resnet50.md](QA_resnet50.md).

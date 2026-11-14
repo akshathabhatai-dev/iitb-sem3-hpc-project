@@ -6,7 +6,7 @@ numbers measured. The procedure itself is [RUNBOOK.md](RUNBOOK.md) (timing) and 
 [PROFILING_CONCEPTS.md](PROFILING_CONCEPTS.md). Numbers are as measured on the dates given; re-query them with
 `tools.query_results`.
 
-Contents: [Stage 0: baseline](#stage-0-baseline-2026-11-10) · [Stage 1a: workers](#stage-1a-workers)
+Contents: [Stage 0: baseline](#stage-0-baseline-2026-11-10) · [Stage 1a: workers](#stage-1a-workers-2026-11-10) · [Stage 1b: prefetch](#stage-1b-prefetch-2026-11-10)
 
 ---
 
@@ -419,10 +419,15 @@ copies batch i+1 while batch i computes.
 
 ### Timing
 
+> **Superseded (2026-11-14).** The timing and readings in this section measured a prefetcher whose copy never
+> overlapped compute (see [The step-boundary gap](#the-step-boundary-gap-2026-11-14)).
+> Those 5 rows moved to `results/raw/stages_1b_waitstream.csv`; 1b is re-timed after the fix.
+
 **Q: I timed it (`uv run python -m hpc.bench --suite stages --only resnet50/stage1b_prefetch`). What did it buy?**
 `uv run python -m analysis.tables --stage resnet50/stage1b_prefetch`: **116.7 img/s against 1a's 113.3: step x 1.03
 (+3.0 %), measurable** (noise threshold 2 × 1.0 % = 2.0 %); **1.46× vs the baseline**. Step 567.1 → 549.6 ms. Exactly
-the predicted ceiling (≤ ~1.03×, hiding the ~16 ms copy).
+the predicted ceiling (≤ ~1.03×, hiding the ~16 ms copy). *(Later found: the gain was pinned memory making the copy
+faster, 15.5 → 6.0 ms, not overlap.)*
 
 **Q: Is the gain where it should be?**
 
@@ -442,6 +447,8 @@ prefetching; it did not lower the GPU's power limit.
 **Q: What is left outside the kernels now?**
 Step 549.6 − GPU 543.0 = 6.6 ms per step (1.2 %): the slit between steps, after `loss.item()` and before the next
 step's first kernel. That is stage 3a's target: at most 549.6 / 543.0 = 1.012×, so expect "within noise" there.
+*(Wrong attribution, found 2026-11-14: ~6 ms of it was the serialised copy, ~1 ms the slit. After the fix 3a's
+ceiling is ~1.002×.)*
 
 ### Next
 
@@ -458,3 +465,59 @@ step's first kernel. That is stage 3a's target: at most 549.6 / 543.0 = 1.012×,
    within noise, because the copy is already hidden and the GPU normalisation kernel is tiny. The evidence is elsewhere:
    H2D 38.5 → 9.6 MB per step, and CPU per image down ~40 % (loader sweep: 3.7 → 2.2 ms at one worker). It matters
    later, when a faster GPU needs a faster loader.
+
+### The step-boundary gap (2026-11-14)
+
+**Q: In Nsight I still see a gap between steps with `prefetcher = "stream"`. Is that right?**
+No. In capture `nsys/20261110-1832` *GR Active* / *SMs Active* have a ~6 ms slit at every step boundary, and the 38.5 MB
+*Memcpy HtoD* (Stream 13, pinned, 6.1 ms) sits exactly inside it; its launch latency is 61 µs, so it was issued when
+the GPU was already idle. Three readings agree:
+- `notes.md`: GPU utilisation (kernels *or* copies running) 99.3 % vs GPU busy (kernels) 98.2 %: 1.1 % of 565 ms ≈
+  6.2 ms per step in which a copy runs and no kernel does, i.e. the copy. Stage 1a: 97.9 − 95.2 % ≈ 15.4 ms = its
+  default-stream copy, as expected there. Overlap makes this difference ≈ 0.
+- `nsys_nvtx_gpu_proj_sum.csv`: both copies belong to `load` (2 GPU ops, 6.0 ms projected vs 0.75 ms of CPU): they are
+  issued after the previous step's `loss.item()` returned.
+- Suite: step − GPU = 6.6 ms in 1b against 0.7 ms in 1a.
+
+**Q: Why, if the copy has its own stream?**
+Two causes, each enough to serialise it (found with torch.profiler timelines of real steps: CUPTI timestamps, share of
+the copy that ran while a kernel ran):
+1. **Prefetcher order** (`hpc/data/vision.py`): `__next__` queued batch i+1's copy, then `wait()` called
+   `wait_stream(side)`, which waits for *everything* queued on the side stream, including that copy. With
+   `loss.item()` every step the CPU cannot run ahead, so every step ran [copy i+1] then [compute i]. Fix: the NVIDIA
+   Apex order, wait first, then queue the next copy.
+2. **The suite's own timer** (`hpc/timing.py`): `StepTimer` records CUDA timing events at the start of every step.
+   When the compute stream's last operation was `loss.item()`'s 4-byte device-to-host copy, an event recorded after
+   the next upload is queued waits behind that upload, and the kernels behind the event wait too. Without the timer
+   the fixed prefetcher overlapped 91 %; with it, 0 %. Fix: `begin_step` launches a one-element kernel before its first
+   event (~10 µs per step). The nsys path (`tools/profile_run.py`) never used `StepTimer`, so captures only had cause 1.
+
+| real ResNet-50 steps | copy hidden behind kernels | GPU gap at the step boundary |
+|---|---|---|
+| no copy (batch already on the GPU) | — | ~1.1 ms |
+| old prefetcher order | 0 % | ~7.5 ms |
+| copy on the compute stream (control) | 0 % | ~7.4 ms |
+| fixed order, no timer | 92–95 % | ~1.4 ms |
+| fixed order + `StepTimer` (before the timer fix) | 0 % | ~7.7 ms |
+| both fixes, real DataLoader + `StepTimer` | 91 % | ~1.2 ms |
+
+Dev run through `hpc.train` (`--force`, not data): step − GPU 6.5 → 1.1 ms; at full clock 543 ms per step, 117.8 img/s.
+
+**Q: So what did the first 1b timing measure?**
+Pinned memory alone: the copy got 2.6× faster (15.5 → 6.0 ms) and the two pageable-copy syncs per step went away, but
+the copy stayed on the critical path. That is the +3 %. The speedup matched the predicted ceiling, which hid the
+problem: check the mechanism in the profile, not only the number (PROFILING_CONCEPTS §5). The 5 rows are kept in
+`results/raw/stages_1b_waitstream.csv` (`uv run python -m tools.query_results --suite stages_1b_waitstream --summary`);
+capture `20261110-1832` is the before-fix evidence (note at the top of its `notes.md`).
+
+**Q: Should I run the bench now?**
+Yes, after the fix is committed. Machine idle, Nsight closed, on AC (pre-flight must pass):
+1. `uv run python -m hpc.bench --suite stages --only resnet50/stage1b_prefetch` (~20 min; `--dry-run` lists 5 to go).
+2. `uv run python -m analysis.tables --stage resnet50/stage1b_prefetch`. Expect step ≈ GPU 543 + ~1 ms, ~117.5 img/s,
+   step x vs 1a ≈ 1.04; `step_ms_p50` − `gpu_step_ms_p50` ≈ 1 ms and `gpu_span_frac` ≈ 0.998
+   (`uv run python -m tools.query_results --suite stages --config resnet50/stage1b --cols step_ms_p50 gpu_step_ms_p50 gpu_span_frac`).
+3. `tools\capture.bat -Stage stage1b_prefetch -Tool nsys`: at a step boundary the Stream 13 copy sits under the step's
+   first kernels and *SMs Active* has no slit; in `notes.md` GPU utilisation − GPU busy ≈ 0. Save the overlap zoom,
+   `timeline_2steps.png`, `kernels_top10.png`; write `saw:`.
+4. Baseline and 1a stay valid: their copies are on the compute stream by design (nothing to serialise), and the timer's
+   extra kernel is ~10 µs in a 570–810 ms step.

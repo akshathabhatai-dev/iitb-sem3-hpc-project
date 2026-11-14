@@ -19,6 +19,10 @@ uv run python -m tools.query_results --suite stages --list-cols _ms_           #
   `resnet50/stage1b_prefetch + resnet50/stage4c_fused_opt[compute]`. `--config` is a substring filter
   (several = OR). Use the model folder (`resnet50/`, `bert/`): step-1 names repeat across models.
 - The first column also gets min / max / cv across repeats, so put the metric being asked about first.
+- `stages_1b_waitstream`: the 5 ResNet 1b rows of 2026-11-10, timed while its copy never overlapped compute (prefetcher
+  wait order + `StepTimer` events; docs/plan/2026-11-14-stream-prefetcher-wait-order.md). Before-fix evidence, never 1b.
+- Copy/compute overlap check: `step_ms_p50` − `gpu_step_ms_p50` (~1 ms when hidden, ~6–7 ms when the 1b copy is
+  serialised) and `gpu_span_frac`.
 - Defaults: samples_per_s, step_ms_p50, data_wait_frac, gpu_span_frac, achieved_tflops, sm_clock_median,
   power_mean_w, power_limit_mean_w, temp_max, cpu_pct_mean (+ useful_tokens_per_s, padded_token_frac when present).
 - Other columns worth knowing (check with `--list-cols` first; old CSVs lack newer ones): `h2d_ms_mean`
