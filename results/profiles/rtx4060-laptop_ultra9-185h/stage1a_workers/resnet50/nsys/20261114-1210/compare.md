@@ -1,7 +1,7 @@
 # stage1a_workers vs previous stage, resnet50 (compare)
 
 - machine: rtx4060-laptop_ultra9-185h
-- written: 2026-11-14 21:27
+- written: 2026-11-15 11:41
 - command: `tools\capture.bat -Model resnet50 -Stage stage1a_workers -Tool compare`
 
 ## Before -> after
