@@ -1,0 +1,4 @@
+Total (MB),Count,Avg (MB),Med (MB),Min (MB),Max (MB),StdDev (MB),Operation
+676.743,960,0.705,0.262,0.001,9.437,1.402,[CUDA memset]
+192.686,40,4.817,4.817,0.001,9.634,4.878,[CUDA memcpy Host-to-Device]
+0.000,20,0.000,0.000,0.000,0.000,0.000,[CUDA memcpy Device-to-Host]
