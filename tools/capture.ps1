@@ -270,6 +270,13 @@ function Get-NsysSummary([string]$dir) {
     if ($x.Count) { $queueMax = (@($x | ForEach-Object { Num $_."QMax (ns)" }) | Measure-Object -Maximum).Maximum }
     $proj = { param($name) Get-Val $p "Range" $name "Total Proj Time (ns)" }
     $gpuStep = & $proj ":step"; $fwd = & $proj ":fwd"; $opt = & $proj ":opt"; $h2d = & $proj ":h2d"
+    # the projection export only lists ranges with GPU work, so a missing row is 0 ms, not unknown: from
+    # stage 1b the copy is issued under load (side stream) and h2d has none. load's GPU work is not
+    # subtracted: it overlaps compute, so step's projection (busy time, overlap counted once) barely
+    # includes it (1b -> 2a: load 3.8 -> 9.2 ms, step 560.0 -> 560.3 ms)
+    $loadGpu = & $proj ":load"
+    if ([double]::IsNaN($loadGpu)) { $loadGpu = 0.0 }
+    if ($p.Count -and [double]::IsNaN($h2d)) { $h2d = 0.0 }
     $bwd = $gpuStep - $fwd - $opt - $h2d
     $cudnnBn = Get-Sum $p "Total Proj Time (ns)" { param($r) $r.Range -match "^cuDNN:.*BatchNormalization" }
     $cudnnOther = Get-Sum $p "Total Proj Time (ns)" { param($r) $r.Range -match "^cuDNN:" -and $r.Range -notmatch "BatchNormalization" }
@@ -290,7 +297,8 @@ function Get-NsysSummary([string]$dir) {
     $m["longest kernel queue wait"] = Fmt ($queueMax / 1e6) "N0" " ms"
     $m["H2D per step"] = (Fmt ($h2dMB / $nStep) "N1" " MB") + " in " + (Fmt ($h2dNs / $nStep / 1e6) "N1" " ms")
     $m["GPU time per step (projected)"] = (& $ms1 $gpuStep) + ": fwd " + (& $ms1 $fwd) + ", bwd ~" + (& $ms1 $bwd) +
-        " (step - fwd - opt - h2d), opt " + (& $ms1 $opt) + ", h2d " + (& $ms1 $h2d)
+        " (step - fwd - opt - h2d), opt " + (& $ms1 $opt) + ", h2d " + (& $ms1 $h2d) +
+        ", load (side-stream prefetch, overlapped) " + (& $ms1 $loadGpu)
     if ($cudnnOther -gt 0) { $m["  cuDNN, not BatchNorm (convolutions)"] = (& $ms1 $cudnnOther) + " (" + (Pct $cudnnOther $gpuStep) + ")" }
     if ($cudnnBn -gt 0) { $m["  cuDNN BatchNorm"] = (& $ms1 $cudnnBn) + " (" + (Pct $cudnnBn $gpuStep) + ")" }
     if ($cublas -gt 0) { $m["  cuBLAS (GEMMs)"] = (& $ms1 $cublas) + " (" + (Pct $cublas $gpuStep) + ")" }

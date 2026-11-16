@@ -66,7 +66,7 @@ venv_exec.py activates the venv on sys.path instead. profile_run.py checks pre-f
 steps between `cudaProfilerStart/Stop` inside NVTX `profiled`, each step an NVTX `step` holding `load`, `h2d`,
 `fwd`, `bwd`, `opt` (the summary code reads `:step`, `:load`, `:profiled`, `:fwd`, `:opt`, `:h2d`, so renaming a
 range breaks it). nsys: `--capture-range=cudaProfilerApi`. ncu: `--profile-from-start off`, never an NVTX filter:
-backward kernels run on the autograd thread, so a per-thread NVTX range skips them. bwd GPU time = step - fwd - opt - h2d.
+backward kernels run on the autograd thread, so a per-thread NVTX range skips them. bwd GPU time = step - fwd - opt - h2d (a range missing from `nvtx_gpu_proj_sum` had no GPU work: 0 ms; from stage 1b the copy is issued under `load` on a side stream, so there is no `h2d` row. `load`'s GPU work is not subtracted: it overlaps compute, and `step`'s projection counts the overlap once).
 
 Exports read: nsys stats `cuda_gpu_kern_sum, cuda_gpu_mem_time_sum, cuda_gpu_mem_size_sum, cuda_api_sum, nvtx_sum,
 nvtx_gpu_proj_sum, cuda_kern_exec_sum`; nsys analyze `cuda_api_sync, cuda_memcpy_async, gpu_gaps:gap=100,

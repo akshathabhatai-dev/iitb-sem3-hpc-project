@@ -207,7 +207,7 @@ profile change, or the reverse, is worth a sentence in `notes.md`.
 | kernel launches per step, µs each | CPU cost of launching | `nsys_cuda_api_sum.csv` |
 | longest kernel queue wait | how long kernels wait after launch. Hundreds of ms = the GPU is the limit; ≈ 0 with gaps = launches are the limit (what compile and CUDA graphs fix) | `nsys_cuda_kern_exec_sum.csv` |
 | H2D per step | batch copy size and time | `nsys_cuda_gpu_mem_size_sum.csv`, `…_mem_time_sum.csv`; pageable copies listed in `analyze_cuda_memcpy_async.csv` |
-| GPU time per step: fwd, bwd, opt, h2d | GPU-projected NVTX ranges. Backward = step − fwd − opt − h2d, because the backward kernels are launched by PyTorch's autograd thread and its projection reads ~0 | `nsys_nvtx_gpu_proj_sum.csv` |
+| GPU time per step: fwd, bwd, opt, h2d | GPU-projected NVTX ranges. Backward = step − fwd − opt − h2d, because the backward kernels are launched by PyTorch's autograd thread and its projection reads ~0. From stage 1b the copy is issued under `load` on a side stream and `h2d` has no GPU work (no row in the export, counted as 0 ms); `load`'s GPU time is not subtracted because it overlaps compute and the `step` projection counts that overlap once | `nsys_nvtx_gpu_proj_sum.csv` |
 | cuDNN convolutions / BatchNorm, cuBLAS | GPU time per library call type | `nsys_nvtx_gpu_proj_sum.csv` |
 | top kernels | the 5 longest kernels in total; the Nsight Compute candidates | `nsys_cuda_gpu_kern_sum.csv` |
 
