@@ -1,7 +1,7 @@
 # Suite stages
 
 - machine: `rtx4060-laptop_ultra9-185h`
-- written: 2026-11-16 15:28
+- written: 2026-11-16 16:32
 - command: `uv run python -m analysis.tables `
 
 | config | runs | samples/s | step p50 ms | step p95 ms | data-wait | GPU span | TFLOPS | % peak | CPU ms/sample | VRAM MiB | SM MHz | max C | throttled | previous | step x | vs baseline | run_cv |
