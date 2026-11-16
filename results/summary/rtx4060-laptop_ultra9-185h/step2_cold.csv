@@ -1,0 +1,2 @@
+config,runs,plateau,samples_per_s,step_ms_p50,step_ms_p95,data_wait_frac,gpu_span_frac,achieved_tflops,pct_of_measured_peak,cpu_core_s_per_sample,peak_mem_reserved_mib,sm_clock_median,temp_max,throttled_frac,thr_min,thr_max,run_cv,previous,step_speedup
+resnet50/stage2b_shards,3,1.0,117.33307226719472,545.3291999874637,549.0543399937451,0.0027274079974708,0.9966687247853654,2.849789263697605,48.50495939150302,11.9584517045454,6874.0,1680.0,75.0,1.0,117.32564752568706,117.51604645307128,0.0009186982493057505,,
