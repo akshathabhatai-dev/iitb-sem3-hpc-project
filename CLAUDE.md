@@ -66,7 +66,8 @@ optimisation is a config file whose diff from its parent *is* the optimisation. 
   `h2d`, `fwd`, `bwd`, `opt`; the profiling guides rely on these names).
 - `tools/`: microbenchmarks (`mb_*`), data prep, `max_batch`, smoke and pipeline checks, `query_results`, and the
   profiling launcher (`capture.ps1` -> `profile_run.py` via `venv_exec.py`). `analysis/` builds tables and plots
-  from `results/raw/<machine>/*.csv`.
+  from `results/raw/<machine>/*.csv`; `analysis/stage_figures.py` draws the same data figures for every stage's
+  analysis PDF (target stage + its measured ancestors, numbers via `analysis.tables.compute`).
 
 ## Plans
 

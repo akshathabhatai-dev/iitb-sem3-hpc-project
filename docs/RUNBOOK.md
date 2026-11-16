@@ -161,7 +161,16 @@ uv run python -m analysis.tables --stage resnet50/stage1a_workers             # 
 ```
 3. Profile it: [GUIDE_resnet50.md](GUIDE_resnet50.md) / [GUIDE_bert.md](GUIDE_bert.md) §2. The nsys capture's
    `notes.md` opens with the same speedup and the profile numbers next to the previous stage's.
-4. Next stage. Runs already in `results/raw/<machine>/stages.csv` are skipped, so `--only` runs just the new stage's 5 repeats.
+4. Figures for its analysis PDF: `uv run python -m analysis.stage_figures resnet50/stage1a_workers` (the same 15
+   figures for every stage: this stage and every stage it inherits, from `stages.csv`, the `*_cold.csv` runs,
+   `loader_supply.csv`, `converge.csv`, `ceilings.json` and each stage's latest nsys capture; ~20 s; run it after
+   step 3 so the new capture is included). Each stage keeps one colour in every PDF (baseline blue, 1a orange, 1b
+   green, 2a purple, 2b amber, 3a pink, ...); hatched = copy hidden on a side stream or cold cache. Writes
+   `results/figures/<machine>/stages_<model>_<stage>/` with `01_throughput.png` … `15_time_to_accuracy.png` (list
+   in the module docstring; machine figures such as PCIe and thermal stay in `analysis.plots machine`) and `figures.md` (the numbers behind each figure, for the captions). **Done when** the figures
+   render and `figures.md` matches `analysis.tables --stage`. A figure without inputs (e.g. cold cache for a stage
+   never run cold, loader supply for BERT) is skipped with a message.
+5. Next stage. Runs already in `results/raw/<machine>/stages.csv` are skipped, so `--only` runs just the new stage's 5 repeats.
    `--dry-run` shows what would run.
 
 **Or all at once**, overnight: `uv run python -m hpc.bench --suite stages`. The 21 stages are interleaved round-robin

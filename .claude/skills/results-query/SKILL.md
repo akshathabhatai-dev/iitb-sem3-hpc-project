@@ -55,6 +55,9 @@ uv run python -m tools.query_results --machine <id> --suite stages --summary  # 
 - "What did stage X buy?": `uv run python -m analysis.tables --stage resnet50/stage1a_workers` (ASCII; also writes
   `results/summary/<machine>/<suite>_<model>_<stage>.md`;
   flags a step within twice the larger CV as noise; `final` maps to its identical last stage by config hash).
+- Figures for a stage's analysis PDF: `uv run python -m analysis.stage_figures resnet50/stage3a_nosync` (numbers from
+  `analysis.tables.compute`; writes `results/figures/<machine>/stages_<model>_<stage>/`, incl. `figures.md` with the
+  numbers behind each figure).
 - Stages timed one at a time (`hpc.bench --only`) are not interleaved with their parent: the drift check is the
   baseline vs Step 1 (`--suite step1_replay --config resnet50/r0_naive`, ~80 img/s), RUNBOOK section 3.
 - Per-step / telemetry traces `results/raw/<machine>/runs/<run_id>/` are Read-denied. If truly needed, aggregate them in a
