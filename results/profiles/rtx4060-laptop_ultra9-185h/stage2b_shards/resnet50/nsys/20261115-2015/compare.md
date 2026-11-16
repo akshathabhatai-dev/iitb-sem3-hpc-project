@@ -1,7 +1,7 @@
 # stage2b_shards vs previous stage, resnet50 (compare)
 
 - machine: rtx4060-laptop_ultra9-185h
-- written: 2026-11-15 20:30
+- written: 2026-11-16 15:47
 - command: `tools\capture.bat -Model resnet50 -Stage stage2b_shards -Tool compare`
 
 ## Before -> after
@@ -30,7 +30,7 @@ Previous: `stage2a_uint8_gpu` (capture `20261115-1506`); this: `stage2b_shards` 
 | H2D MB per step | 9.6 | 9.6 | x 1.00 |
 | GPU ms per step (projected) | 560.3 | 558.1 | x 1.00 |
 | forward ms | 163.9 | 162.6 | x 0.99 |
-| backward ms (step - fwd - opt - h2d) | n/a | n/a | n/a |
+| backward ms (step - fwd - opt - h2d) | 389.9 | 388.9 | x 1.00 |
 | optimizer ms | 6.5 | 6.6 | x 1.02 |
 | cuDNN convolutions ms | 356.6 | 352.2 | x 0.99 |
 | cuDNN BatchNorm ms | 91.8 | 92.8 | x 1.01 |

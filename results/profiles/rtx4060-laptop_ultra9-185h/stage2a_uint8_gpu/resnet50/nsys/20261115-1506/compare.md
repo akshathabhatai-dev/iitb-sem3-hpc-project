@@ -1,7 +1,7 @@
 # stage2a_uint8_gpu vs previous stage, resnet50 (compare)
 
 - machine: rtx4060-laptop_ultra9-185h
-- written: 2026-11-15 16:50
+- written: 2026-11-16 15:47
 - command: `tools\capture.bat -Model resnet50 -Stage stage2a_uint8_gpu -Tool compare`
 
 ## Before -> after
@@ -30,7 +30,7 @@ Previous: `stage1b_prefetch` (capture `20261114-214046`); this: `stage2a_uint8_g
 | H2D MB per step | 38.5 | 9.6 | x 0.25 |
 | GPU ms per step (projected) | 560.0 | 560.3 | x 1.00 |
 | forward ms | 162.5 | 163.9 | x 1.01 |
-| backward ms (step - fwd - opt - h2d) | n/a | n/a | n/a |
+| backward ms (step - fwd - opt - h2d) | 390.8 | 389.9 | x 1.00 |
 | optimizer ms | 6.6 | 6.5 | x 0.98 |
 | cuDNN convolutions ms | 353.8 | 356.6 | x 1.01 |
 | cuDNN BatchNorm ms | 93.3 | 91.8 | x 0.98 |

@@ -33,7 +33,7 @@ Previous: `stage2a_uint8_gpu` (capture `20261115-1506`); this: `stage2b_shards` 
 | H2D MB per step | 9.6 | 9.6 | x 1.00 |
 | GPU ms per step (projected) | 560.3 | 558.1 | x 1.00 |
 | forward ms | 163.9 | 162.6 | x 0.99 |
-| backward ms (step - fwd - opt - h2d) | n/a | n/a | n/a |
+| backward ms (step - fwd - opt - h2d) | 389.9 | 388.9 | x 1.00 |
 | optimizer ms | 6.5 | 6.6 | x 1.02 |
 | cuDNN convolutions ms | 356.6 | 352.2 | x 0.99 |
 | cuDNN BatchNorm ms | 91.8 | 92.8 | x 1.01 |
@@ -55,7 +55,7 @@ Re-check later: `tools\capture.bat -Model resnet50 -Stage stage2b_shards -Tool c
 | kernel launches per step | 678, ~13 us of CPU each |
 | longest kernel queue wait | 563 ms |
 | H2D per step | 9.6 MB in 1.0 ms |
-| GPU time per step (projected) | 558 ms: fwd 163 ms, bwd ~n/a (step - fwd - opt - h2d), opt 7 ms, h2d n/a |
+| GPU time per step (projected) | 558 ms: fwd 163 ms, bwd ~389 ms (step - fwd - opt - h2d), opt 7 ms, h2d 0 ms, load (side-stream prefetch, overlapped) 9 ms |
 | cuDNN, not BatchNorm (convolutions) | 352 ms (63 %) |
 | cuDNN BatchNorm | 93 ms (17 %) |
 | cuBLAS (GEMMs) | 21 ms (4 %) |
