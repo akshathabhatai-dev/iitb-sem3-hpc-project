@@ -59,6 +59,7 @@ its parameters and a one-line usage, e.g. `make bench-one MODEL=bert STAGE=stage
 | Max batch per precision | `uv run python -m tools.max_batch --config configs/resnet50/baseline.toml --precision fp32_ieee` |
 | Look up results (per run + mean/spread per config) | `uv run python -m tools.query_results --suite stages --config resnet50/` (`--list`, `--summary`, `--cols …`, `--list-cols`) |
 | What a change bought (vs the stage it inherits) / the whole table | `uv run python -m analysis.tables --stage resnet50/stage1a_workers` / `uv run python -m analysis.tables` (`step x`, `vs baseline`) |
+| Analysis-PDF figures for a stage and the stages it inherits (same set for every stage) | `uv run python -m analysis.stage_figures resnet50/stage3a_nosync` (`--stability-last N`, `--machine`, `--out`) → `results/figures/<machine>/stages_<model>_<stage>/` |
 | Profile a stage (Nsight Systems / Compute, py-spy), then read it in the GUI | `tools\capture.bat -Stage baseline -Tool nsys` (also `-Tool ncu`, `-Tool pyspy`, `-Tool compare`, `-Model bert`); walkthroughs: [docs/GUIDE_resnet50.md](docs/GUIDE_resnet50.md) · [docs/GUIDE_bert.md](docs/GUIDE_bert.md) |
 | Cold-cache run (elevated window, RAMMap) | `tools\capture.bat -Stage baseline -Tool cold -RamMap "<path to RAMMap.exe>"` ([GUIDE_resnet50.md](docs/GUIDE_resnet50.md) §7b) |
 | Pipeline correctness checks (run before timing the stages, RUNBOOK §3) | `uv run python -m tools.check_pipelines` |

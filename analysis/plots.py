@@ -42,11 +42,12 @@ plt.rcParams.update({
 })
 
 
-def save(fig, name: str) -> None:
-    FIG.mkdir(parents=True, exist_ok=True)
-    fig.savefig(FIG / f"{name}.png", dpi=180, bbox_inches="tight")
+def save(fig, name: str, out: Path | None = None) -> None:
+    out = out or FIG
+    out.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out / f"{name}.png", dpi=180, bbox_inches="tight")
     plt.close(fig)
-    print(f"wrote {FIG / name}.png")
+    print(f"wrote {out / name}.png")
 
 
 def ceilings() -> dict:
@@ -78,7 +79,7 @@ def fig_roofline() -> None:
     save(fig, "machine_roofline")
 
 
-def fig_pcie() -> None:
+def fig_pcie(out: Path | None = None, name: str = "machine_pcie") -> None:
     df = pd.read_csv(raw_dir() / "machine_pcie.csv")
     fits = ceilings()["pcie"]
     df = df[df["direction"] == "h2d"].groupby(["pinned", "bytes"], as_index=False)["t_median_s"].median()
@@ -102,10 +103,10 @@ def fig_pcie() -> None:
     ax.set_ylabel("Host → device GB/s")
     ax.set_title("PCIe host→device: measured (dots) and t(n) = α + n/B fit (lines)", loc="left")
     ax.legend(loc="lower right")
-    save(fig, "machine_pcie")
+    save(fig, name, out)
 
 
-def fig_decode() -> None:
+def fig_decode(out: Path | None = None, name: str = "machine_decode") -> None:
     df = pd.read_csv(raw_dir() / "machine_decode.csv")
     df = df[df["variant"] == df["variant"].iloc[0]].drop_duplicates("stage", keep="last")
     labels = {"read_bytes": "File read (warm cache)", "decode_pil": "JPEG decode — PIL",
@@ -125,10 +126,10 @@ def fig_decode() -> None:
     ax.set_xlim(0, df["ms_median"].max() * 1.6)
     ax.set_xlabel("Median CPU time per Food-101 image, one core")
     ax.set_title("Input-pipeline stage cost per image", loc="left")
-    save(fig, "machine_decode")
+    save(fig, name, out)
 
 
-def fig_thermal() -> None:
+def fig_thermal(out: Path | None = None, name: str = "machine_thermal") -> None:
     df = pd.read_csv(raw_dir() / "machine_thermal.csv")
     run = df["run_id"].iloc[-1]
     df = df[df["run_id"] == run]
@@ -154,7 +155,7 @@ def fig_thermal() -> None:
         axes[0].annotate(f"plateau detected at {summary['time_to_plateau_s']:.0f} s",
                          (summary["time_to_plateau_s"], axes[0].get_ylim()[0]), xytext=(4, 4),
                          textcoords="offset points", color=MUTED, fontsize=8)
-    save(fig, "machine_thermal")
+    save(fig, name, out)
 
 
 # ------------------------------------------------------------------ step-time breakdown
