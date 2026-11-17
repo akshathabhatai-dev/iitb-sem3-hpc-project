@@ -727,15 +727,15 @@ def fig_time_to_accuracy(L: Ladder, out: Path) -> str:
         for k, (run_id, r) in enumerate(g.groupby("run_id", sort=False)):
             curve = r[r["val_set"] != "full"].sort_values("epoch")  # per-epoch eval on the fixed subset
             full = r[r["val_set"] == "full"]
+            # The full-test value goes in the legend, not next to the star: the stars bunch up near the end.
             ax.plot(curve["train_s_cum"] / 60, 100 * curve["val_acc"], "o-", color=L.color[s],
                     markeredgecolor=SURFACE, alpha=1 if k == 0 else 0.6,
-                    label=f"{label(s, ' ')} (seed {r['seed'].iloc[0]})")
+                    label=f"{label(s, ' ')} (seed {r['seed'].iloc[0]})"
+                          + (f": {100 * full.iloc[-1]['val_acc']:.1f} % full test" if len(full) else ""))
             if len(full):
                 f = full.iloc[-1]
                 ax.scatter([f["train_s_cum"] / 60], [100 * f["val_acc"]], marker="*", s=140, color=L.color[s],
                            edgecolors=INK, linewidths=0.6, zorder=4)
-                ax.annotate(f"{100 * f['val_acc']:.1f} % (full test)", (f["train_s_cum"] / 60, 100 * f["val_acc"]),
-                            xytext=(-6, -14), textcoords="offset points", ha="right", color=INK2, fontsize=8)
             last = curve.iloc[-1]
             lines.append(f"{label(s, ' ')} seed {r['seed'].iloc[0]}: {100 * last['val_acc']:.1f} % (subset) after "
                          f"{int(last['epoch'])} epochs, {last['train_s_cum'] / 60:.0f} min of training"
