@@ -58,7 +58,7 @@ uv run python -m tools.query_results --machine <id> --suite stages --summary  # 
 - Figures for a stage's analysis PDF: `uv run python -m analysis.stage_figures resnet50/stage3a_nosync` (numbers from
   `analysis.tables.compute`; writes `results/figures/<machine>/stages_<model>_<stage>/`, incl. `figures.md` with the
   numbers behind each figure; 16-20: latency, latency/throughput vs batch from `max_batch.csv`, GPU energy and
-  cost per epoch (`--price-per-hour`), Amdahl per change from phase times, Amdahl fit of `cpu_threads.csv`; 21: worker count from `loader_supply.csv`).
+  cost per epoch (`--price-per-hour`), Amdahl per change from phase times, Amdahl fit of `cpu_threads.csv`). The worker-count choice (same for every stage) is `uv run python -m analysis.plots data` -> `results/figures/<machine>/data_worker_choice.png` + `.md`.
 - Stages timed one at a time (`hpc.bench --only`) are not interleaved with their parent: the drift check is the
   baseline vs Step 1 (`--suite step1_replay --config resnet50/r0_naive`, ~80 img/s), RUNBOOK section 3.
 - Per-step / telemetry traces `results/raw/<machine>/runs/<run_id>/` are Read-denied. If truly needed, aggregate them in a
