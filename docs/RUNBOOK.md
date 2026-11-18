@@ -121,7 +121,7 @@ workers than that buy throughput nobody consumes (the GPU is the critical path).
 smallest count within ~5 % of its plateau", does not apply on this hybrid CPU (6 P + 8 E + 2 LP-E cores): the
 2026-11-10 curve has no plateau up to 20 workers. That sweep kept **8** (reasons in
 [QA_resnet50.md](QA_resnet50.md)). Put the count in `configs/resnet50/stage1a_workers.toml` (`num_workers = N`)
-and note why.
+and note why. `analysis.stage_figures resnet50/stage1a_workers` draws the decision as `21_worker_choice.png`.
 
 **2.2 Compile mode (sets `stage4b_compile`).** Default Inductor is the plan. Optional quick check of the
 CUDA-graph mode against it (Windows' WDDM driver makes launch overhead expensive):
@@ -161,13 +161,13 @@ uv run python -m analysis.tables --stage resnet50/stage1a_workers             # 
 ```
 3. Profile it: [GUIDE_resnet50.md](GUIDE_resnet50.md) / [GUIDE_bert.md](GUIDE_bert.md) §2. The nsys capture's
    `notes.md` opens with the same speedup and the profile numbers next to the previous stage's.
-4. Figures for its analysis PDF: `uv run python -m analysis.stage_figures resnet50/stage1a_workers` (the same 20
+4. Figures for its analysis PDF: `uv run python -m analysis.stage_figures resnet50/stage1a_workers` (the same 21
    figures for every stage: this stage and every stage it inherits, from `stages.csv`, the `*_cold.csv` runs,
    `loader_supply.csv`, `converge.csv`, `max_batch.csv`, `cpu_threads.csv`, `ceilings.json` and each stage's latest nsys capture; ~20 s; run it after
    step 3 so the new capture is included). Each stage keeps one colour in every PDF (baseline blue, 1a orange, 1b
    green, 2a purple, 2b amber, 3a pink, ...); hatched = copy hidden on a side stream or cold cache. Writes
-   `results/figures/<machine>/stages_<model>_<stage>/` with `01_throughput.png` … `20_amdahl_cpu_threads.png` (list
-   in the module docstring; 16-20 are the latency, batch-scaling, cost and Amdahl curves; `--price-per-hour X` adds
+   `results/figures/<machine>/stages_<model>_<stage>/` with `01_throughput.png` … `21_worker_choice.png` (list
+   in the module docstring; 16-20 are the latency, batch-scaling, cost and Amdahl curves, 21 how the §2.1 worker count follows from `loader_supply.csv`; `--price-per-hour X` adds
    money per epoch to `18_cost.png`; machine figures such as PCIe and thermal stay in `analysis.plots machine`) and `figures.md` (the numbers behind each figure, for the captions). **Done when** the figures
    render and `figures.md` matches `analysis.tables --stage`. A figure without inputs (e.g. cold cache for a stage
    never run cold, loader supply for BERT) is skipped with a message.
