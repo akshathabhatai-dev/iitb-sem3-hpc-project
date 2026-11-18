@@ -36,15 +36,15 @@ Mean step time split into phases (median over runs of each run's per-phase mean;
 
 ## 03_phase_delta.png
 
-Phase times from the timed suite, 3b TF32 vs 3c BF16: Forward 142.0 -> 87.0 ms (-54.9), Backward 259.8 -> 139.9 ms (-119.9), Optimizer 5.8 -> 5.8 ms (-0.1).
+Phase times from the timed suite, 3b TF32 vs 3c BF16: Forward 142.0 -> 87.0 ms (-54.9), Backward 259.8 -> 139.9 ms (-119.9), Optimizer 5.8 -> 5.8 ms (-0.1). Right: GPU time per profiled step in cuDNN/cuBLAS ranges (nsys_nvtx_gpu_proj_sum.csv, captures 20261117-2159 and 20261118-1446): cuDNN convolutions 227.8 -> 126.8 ms, cuDNN BatchNorm 85.5 -> 0.0 ms, cuBLAS GEMMs 91.7 -> 40.0 ms.
 
 ## 04_h2d_copy.png
 
-Host-to-device copies per profiled step (nsys_cuda_gpu_mem_size_sum / _time_sum, latest capture per stage). Hatched = side-stream prefetcher, the copy overlaps compute: Baseline 38.5 MB in 4.1 ms (20261027-2228), 1a 38.5 MB in 51.1 ms (20261114-1210), 1b 38.5 MB in 3.8 ms (20261114-214046), 2a 9.6 MB in 1.0 ms (20261115-1506), 2b 9.6 MB in 1.0 ms (20261115-2015), 3a 9.6 MB in 0.9 ms (20261116-1715), 3b 9.6 MB in 1.0 ms (20261117-2159). No capture: 3c.
+Host-to-device copies per profiled step (nsys_cuda_gpu_mem_size_sum / _time_sum, latest capture per stage). Hatched = side-stream prefetcher, the copy overlaps compute: Baseline 38.5 MB in 4.1 ms (20261027-2228), 1a 38.5 MB in 51.1 ms (20261114-1210), 1b 38.5 MB in 3.8 ms (20261114-214046), 2a 9.6 MB in 1.0 ms (20261115-1506), 2b 9.6 MB in 1.0 ms (20261115-2015), 3a 9.6 MB in 0.9 ms (20261116-1715), 3b 9.6 MB in 1.0 ms (20261117-2159), 3c 9.6 MB in 1.0 ms (20261118-1446).
 
 ## 05_profile_counters.png
 
-From each stage's latest nsys capture (20 profiled steps; shares and counts only): GPU busy = kernel time / profiled time; cudaStreamSynchronize calls per step; kernel launches per step. Baseline 65.8 % / 3 / 676, 1a 89.3 % / 3 / 676, 1b 99.3 % / 1 / 676, 2a 99.4 % / 1 / 679, 2b 99.4 % / 1 / 679, 3a 99.5 % / 0 / 716, 3b 99.4 % / 0 / 711.
+From each stage's latest nsys capture (20 profiled steps; shares and counts only): GPU busy = kernel time / profiled time; cudaStreamSynchronize calls per step; kernel launches per step. Baseline 65.8 % / 3 / 676, 1a 89.3 % / 3 / 676, 1b 99.3 % / 1 / 676, 2a 99.4 % / 1 / 679, 2b 99.4 % / 1 / 679, 3a 99.5 % / 0 / 716, 3b 99.4 % / 0 / 711, 3c 98.7 % / 0 / 955.
 
 ## 06_cpu.png
 
