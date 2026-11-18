@@ -74,3 +74,23 @@ Each timed run's samples/s as % from its stage's median (stages suite); CV = std
 ## 15_time_to_accuracy.png
 
 Accuracy on the fixed eval subset after each epoch against cumulative training time (converge.csv); star = full test set at the end. Baseline seed 0: 77.4 % (subset) after 5 epochs, 88 min of training, full test 76.70 %.
+
+## 16_latency.png
+
+Wall-clock time per training step (stages suite, median over runs of each run's p50 / p95), and each stage as a point of latency against throughput. Every stage trains the same batch, so lower step latency is higher throughput; ms per sample = step p50 / batch.
+
+| stage | batch | step p50 ms | step p95 ms | ms per image | images/s |
+|---|---|---|---|---|---|
+| Baseline | 64 | 1002.4 | 1088.3 | 15.66 | 63.8 |
+
+## 18_cost.png
+
+Cost of training per stage. Energy = mean GPU board power (NVML, timed window) / samples per second; GPU only: CPU, RAM and the rest of the laptop are not metered. An epoch is the resnet50 training split, 75,750 images, at the median suite throughput (no evaluation, no first-step compile). 
+
+| stage | power W | images/s | J per image | x less energy vs Baseline | min per epoch | Wh per epoch |
+|---|---|---|---|---|---|---|
+| Baseline | 35.4 | 63.8 | 0.555 | 1.00x | 19.8 | 11.7 |
+
+## 20_amdahl_cpu_threads.png
+
+Amdahl's law across CPU threads: ResNet-50 fwd+bwd on the CPU against PyTorch intra-op threads (cpu_threads.csv, best of the up/down passes), with the fit S(p) = 1/((1-f)+f/p) from ceilings.json.

@@ -81,3 +81,39 @@ Each timed run's samples/s as % from its stage's median (stages suite); CV = std
 ## 15_time_to_accuracy.png
 
 Accuracy on the fixed eval subset after each epoch against cumulative training time (converge.csv); star = full test set at the end. Baseline seed 0: 77.4 % (subset) after 5 epochs, 88 min of training, full test 76.70 %; 1a workers seed 0: 77.1 % (subset) after 5 epochs, 59 min of training, full test 76.67 %; 1b prefetch seed 0: 77.3 % (subset) after 5 epochs, 54 min of training, full test 76.55 %; 2a uint8 GPU seed 0: 77.2 % (subset) after 5 epochs, 54 min of training, full test 76.65 %.
+
+## 16_latency.png
+
+Wall-clock time per training step (stages suite, median over runs of each run's p50 / p95), and each stage as a point of latency against throughput. Every stage trains the same batch, so lower step latency is higher throughput; ms per sample = step p50 / batch.
+
+| stage | batch | step p50 ms | step p95 ms | ms per image | images/s |
+|---|---|---|---|---|---|
+| Baseline | 64 | 1002.4 | 1088.3 | 15.66 | 63.8 |
+| 1a workers | 64 | 645.1 | 676.6 | 10.08 | 99.1 |
+| 1b prefetch | 64 | 544.8 | 550.5 | 8.51 | 117.0 |
+| 2a uint8 GPU | 64 | 543.5 | 545.7 | 8.49 | 117.8 |
+
+## 18_cost.png
+
+Cost of training per stage. Energy = mean GPU board power (NVML, timed window) / samples per second; GPU only: CPU, RAM and the rest of the laptop are not metered. An epoch is the resnet50 training split, 75,750 images, at the median suite throughput (no evaluation, no first-step compile). 
+
+| stage | power W | images/s | J per image | x less energy vs Baseline | min per epoch | Wh per epoch |
+|---|---|---|---|---|---|---|
+| Baseline | 35.4 | 63.8 | 0.555 | 1.00x | 19.8 | 11.7 |
+| 1a workers | 45.9 | 99.1 | 0.463 | 1.20x | 12.7 | 9.7 |
+| 1b prefetch | 49.8 | 117.0 | 0.425 | 1.31x | 10.8 | 9.0 |
+| 2a uint8 GPU | 49.7 | 117.8 | 0.422 | 1.32x | 10.7 | 8.9 |
+
+## 19_amdahl.png
+
+Amdahl's law per change, from the per-phase step times of figure 02 (Other included, so the phases add up to the mean step): p = share of the previous stage's step in the phases that got faster by more than 1% of that step (smaller moves are noise), s = how much faster they got, prediction 1/((1-p)+p/s), limit 1/(1-p) = those phases costing nothing. Measured = ratio of median samples/s. Measured below the prediction = phases that got slower (last column, ms per step) or wall-clock vs CUDA-event differences. Right: the target's change as a curve over s; dashed: if only 2a's GPU compute (forward + backward + optimizer, p = 0.997) got faster, the whole step could gain at most 326.9x.
+
+| change | phases that got faster | p | s | predicted | measured | limit | slower phases ms |
+|---|---|---|---|---|---|---|---|
+| Baseline → 1a | Data wait | 0.465 | 509.24x | 1.865x | 1.553x | 1.87x | +104.8 |
+| 1a → 1b | H2D copy on compute stream, Other | 0.171 | 55.84x | 1.202x | 1.181x | 1.21x | +7.2 |
+| 1b → 2a | - | 0.000 | 1.00x | 1.000x | 1.007x | 1.00x | +0.0 |
+
+## 20_amdahl_cpu_threads.png
+
+Amdahl's law across CPU threads: ResNet-50 fwd+bwd on the CPU against PyTorch intra-op threads (cpu_threads.csv, best of the up/down passes), with the fit S(p) = 1/((1-f)+f/p) from ceilings.json.

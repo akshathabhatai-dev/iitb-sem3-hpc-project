@@ -416,7 +416,7 @@ def fig_max_batch() -> None:
     save(fig, "final_max_batch")
 
 
-def fig_cpu_threads() -> None:
+def fig_cpu_threads(out: Path | None = None, name: str = "cpu_thread_scaling") -> None:
     df = pd.read_csv(raw_dir() / "cpu_threads.csv")
     best = df.groupby("threads", as_index=False)["images_per_s"].max()
     best["speedup"] = best["images_per_s"] / best.loc[best["threads"] == 1, "images_per_s"].iloc[0]
@@ -437,7 +437,7 @@ def fig_cpu_threads() -> None:
     ax.set_ylabel("Speedup vs 1 thread")
     ax.set_title("ResNet-50 training on the CPU: strong scaling on a hybrid P/E-core CPU", loc="left")
     ax.legend(loc="upper left")
-    save(fig, "cpu_thread_scaling")
+    save(fig, name, out)
 
 
 def _named(fn, *args):
