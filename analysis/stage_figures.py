@@ -983,121 +983,6 @@ def fig_amdahl(L: Ladder, out: Path) -> str:
             "|---|---|---|---|---|---|---|---|\n" + "\n".join(rows))
 
 
-MARGIN_RULE = 3.0  # RUNBOOK §2.1: supply must cover the GPU demand of every stage it feeds with >= ~3x margin
-PIPELINES = {"resnet50/baseline": "JPEG files, float", "resnet50/stage2a_uint8_gpu": "JPEG files, uint8",
-             "resnet50/stage2b_shards": "shards, uint8"}
-
-
-def fig_worker_choice(L: Ladder, out: Path) -> str:
-    """Why stage 1a has the worker count it has: supply / demand margin, parallel efficiency, gain per added
-    worker and CPU cost against workers, for every loader_supply pipeline, chosen count marked."""
-    sup = pd.read_csv(raw_dir() / "loader_supply.csv")
-    sup["config"] = sup["config_file"].map(config_name)
-    sup = sup[sup["config"].str.startswith(f"{L.model}/")]
-    if sup.empty:
-        print("skip 21_worker_choice: no loader_supply rows for this model")
-        return ""
-    pipes = list(dict.fromkeys(sup["config"]))
-    # GPU demand per pipeline: the fastest measured stage (whole suite) that this pipeline feeds
-    fed: dict[str, list[str]] = {}
-    for s in L.summary.index:
-        if s.startswith(f"{L.model}/"):
-            feed = next((c for c in [s, *ancestors(s)] if c in pipes), None)
-            if feed:
-                fed.setdefault(feed, []).append(s)
-    demand = {p: L.summary.loc[fed[p], "samples_per_s"].max() for p in pipes if p in fed}
-    last = pipes[-1]  # the pipeline the rest of the ladder runs on: also judged against the end-of-ladder estimate
-    projected = EXPECTED_DEMAND.get(L.model)
-    nw = int(L.setting(L.stage, "data.num_workers"))
-    if nw == 0:
-        print("skip 21_worker_choice: this ladder has no DataLoader workers yet")
-        return ""
-    pal = stage_colors(L.model)
-    color = {p: pal.get(p, SLOTS[i]) for i, p in enumerate(pipes)}
-    name = {p: f"{PIPELINES.get(p, short(p))} ({tick(p)})" for p in pipes}
-
-    fig, axes = plt.subplots(2, 2, figsize=(7.2, 6.2))
-    (a1, a2), (a3, a4) = axes
-    rows, verdict = [], {}
-    for p in pipes:
-        g = sup[sup["config"] == p].groupby("num_workers").agg(ips=("images_per_s", "median"),
-                                                              cpu=("cpu_core_ms_per_image", "median"),
-                                                              pct=("system_cpu_pct", "median"))
-        g = g[g.index > 0]  # 0 workers = loading in the training process, not a worker count
-        one = g["ips"].iloc[0]
-        eff = 100 * g["ips"] / (g.index * one)
-        gain = g["ips"].diff() / pd.Series(g.index, index=g.index).diff()
-        kw = dict(color=color[p], marker="o", markersize=4, markeredgecolor=SURFACE, label=name[p])
-        d = demand.get(p)
-        if d:
-            a1.plot(g.index, g["ips"] / d, **kw)
-            ok = g.index[g["ips"] >= MARGIN_RULE * d]
-            verdict[p] = int(ok.min()) if len(ok) else None
-        if p == last and projected:
-            a1.plot(g.index, g["ips"] / projected, color=color[p], linestyle="--", linewidth=1.2,
-                    label=f"{short(p)} vs ~{projected}/s end-of-ladder estimate")
-            ok = g.index[g["ips"] >= MARGIN_RULE * projected]
-            verdict[f"{p} (projected)"] = int(ok.min()) if len(ok) else None
-        a2.plot(g.index, eff, **kw)
-        a3.plot(g.index[1:], gain.iloc[1:], **kw)
-        a4.plot(g.index, g["cpu"], **kw)
-        at = g.loc[nw] if nw in g.index else None
-        if at is not None:
-            rows.append(f"| {name[p]} | {d:.0f} | {at.ips:.0f} | {at.ips / d:.1f}x | "
-                        + (f"{at.ips / projected:.1f}x | " if p == last and projected else "- | ")
-                        + f"{eff[nw]:.0f} % | {gain[nw]:.0f} | {at.cpu:.1f} | {at.pct:.0f} % |")
-    a1.axhline(MARGIN_RULE, color=INK2, linestyle=":", linewidth=1.2)
-    a1.set_yscale("log")
-    lo, hi = a1.get_ylim()
-    yt = [v for v in (1, 2, 3, 5, 10, 20, 50, 100) if lo <= v <= hi]
-    a1.set_yticks(yt, [f"{v:g}x" for v in yt])
-    a1.minorticks_off()
-    a1.annotate(f"rule: ≥ {MARGIN_RULE:g}x the GPU demand", (1, MARGIN_RULE), xycoords=("axes fraction", "data"),
-                xytext=(-2, -3), textcoords="offset points", ha="right", va="top", color=INK2, fontsize=7)
-    a1.set_title("Supply ÷ GPU demand", loc="left", fontsize=9)
-    a1.set_ylabel("x the demand (log)")
-    a2.set_title("Parallel efficiency vs 1 worker", loc="left", fontsize=9)
-    a2.set_ylabel("%")
-    a2.set_ylim(0, 115)
-    a3.set_title("Gain per added worker", loc="left", fontsize=9)
-    a3.set_ylabel(f"{L.unit.lower()} / s per worker")
-    a3.axhline(0, color=AXIS, linewidth=1)
-    a4.set_title(f"CPU cost per {L.unit1}", loc="left", fontsize=9)
-    a4.set_ylabel("core-ms")
-    a4.set_ylim(bottom=0)
-    ticks = sorted(i for i in sup["num_workers"].unique() if i > 0)
-    for ax in axes.flat:
-        ax.axvline(nw, color=L.color.get(next(s for s in L.stages if int(L.setting(s, "data.num_workers")) == nw),
-                                         INK2), linewidth=6, alpha=0.18, zorder=0)
-        ax.set_xticks(ticks)
-        ax.tick_params(axis="x", labelsize=7)
-    for ax in (a3, a4):
-        ax.set_xlabel("DataLoader workers")
-    a2.annotate(f"chosen: {nw}", (nw, 112), xytext=(5, 0), textcoords="offset points", va="top", color=INK2,
-                fontsize=8)
-    h, lab = a1.get_legend_handles_labels()
-    fig.legend(h, lab, loc="lower center", bbox_to_anchor=(0.5, -0.06), ncol=2, fontsize=7)
-    fig.suptitle(f"Choosing the DataLoader worker count (chosen {nw}, shaded)", x=0.01, ha="left",
-                 fontsize=10, fontweight="semibold", color=INK)
-    fig.tight_layout(h_pad=1.5, w_pad=2)
-    plots.save(fig, "21_worker_choice", out)
-    smallest = ", ".join(f"{short(k.split(' ')[0])}{' projected' if 'projected' in k else ''} {v}"
-                         for k, v in verdict.items())
-    return ("How the worker count follows from loader_supply.csv (loader only, no GPU work, 30 s per point; "
-            "0 workers left out). GPU demand per pipeline = the fastest measured stage it feeds in the stages suite"
-            + (f"; the last pipeline is also judged against the ~{projected} {L.unit1}s/s end-of-ladder estimate"
-               if projected else "")
-            + f". Rule (RUNBOOK §2.1): the smallest count in the efficient part of the curve whose supply is at "
-            f"least {MARGIN_RULE:g}x the demand of every stage it feeds; more workers only add throughput the GPU "
-            f"cannot consume. Smallest count meeting {MARGIN_RULE:g}x: {smallest}. Chosen: {nw} (shaded): the "
-            "margin column below leaves room for cold-cache runs and a faster GPU later, while past it each added "
-            "worker brings fewer images/s and costs more CPU per image (the CPU has 6 P-cores; further workers "
-            "share slower E-cores and one power budget).\n\n"
-            f"| pipeline | GPU demand {L.unit1}s/s | supply at {nw} | margin | vs estimate | efficiency | "
-            f"gain per worker | CPU ms per {L.unit1} | machine CPU |\n|---|---|---|---|---|---|---|---|---|\n"
-            + "\n".join(rows))
-
-
 def resnet_only(name: str, fn, text: str):
     def draw(L: Ladder, out: Path) -> str:
         if L.model != "resnet50":
@@ -1134,7 +1019,6 @@ FIGURES = [
                                           "Amdahl's law across CPU threads: ResNet-50 fwd+bwd on the CPU against "
                                           "PyTorch intra-op threads (cpu_threads.csv, best of the up/down passes), "
                                           "with the fit S(p) = 1/((1-f)+f/p) from ceilings.json.")),
-    ("21_worker_choice", fig_worker_choice),
 ]
 # Machine figures (PCIe, thermal, roofline) are not per stage: `uv run python -m analysis.plots machine`.
 
