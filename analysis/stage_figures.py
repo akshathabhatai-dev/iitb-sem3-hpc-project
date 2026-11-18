@@ -30,6 +30,11 @@ Writes results/figures/<machine>/stages_<model>_<stage>/ (or --out), in PDF read
     13_stability.png         every timed run of the last N stages, cold runs as squares, CV each
     14_variance.png          every run's % from its stage median, all ladder stages, CV each
     15_time_to_accuracy.png  validation accuracy vs training minutes for ladder stages with a converge.csv run
+    16_latency.png           step latency p50 / p95 along the ladder + latency vs throughput per stage
+    17_batch_scaling.png     latency and throughput vs batch size (max_batch.csv rows matching the target's precision)
+    18_cost.png              GPU J per sample, minutes and Wh per epoch (money per epoch with --price-per-hour)
+    19_amdahl.png            each change's measured speedup vs Amdahl's prediction from its phase times + curves
+    20_amdahl_cpu_threads.png  Amdahl fit of CPU thread scaling (cpu_threads.csv, ResNet-50)
 Machine figures (PCIe, thermal, roofline) are not per stage and stay in `analysis.plots machine`.
     figures.md               the numbers behind each figure, for the captions
 A figure whose inputs do not exist is skipped with a message. Timing comes only from suites; nsys data is used
@@ -143,6 +148,7 @@ class Ladder:
         prev = self.summary.loc[stage, "previous"]
         self.previous = prev if isinstance(prev, str) else None
         self.recent = self.stages[-stability_last:]
+        self.price_per_hour: float | None = None  # --price-per-hour, for 18_cost
         self.unit, self.unit1 = UNIT.get(self.model, ("Samples", "sample"))
         palette = stage_colors(self.model)
         self.color = {s: palette.get(s, SLOTS[i % len(SLOTS)]) for i, s in enumerate(self.stages)}
@@ -752,6 +758,231 @@ def fig_time_to_accuracy(L: Ladder, out: Path) -> str:
             + (f" Not run to convergence yet: {', '.join(missing)}." if missing else ""))
 
 
+# ------------------------------------------------------------------ latency, batch scaling, cost, Amdahl
+
+def fig_latency(L: Ladder, out: Path) -> str:
+    """Step latency (p50, p95) along the ladder, and each stage's operating point latency vs throughput."""
+    p50, p95 = L.med("step_ms_p50"), L.med("step_ms_p95")
+    thr = L.summary.loc[L.stages, "samples_per_s"]
+    batch = L.med("run.batch_size")
+    x = np.arange(len(L.stages))
+    fig, (a1, a2) = plt.subplots(1, 2, figsize=(7.2, 3.4))
+    a1.plot(x, p50, color=INK2, linewidth=1.2, zorder=2)
+    a1.plot(x, p95, color=MUTED, linewidth=1.2, linestyle="--", zorder=2, label="p95")
+    a1.scatter(x, p50, s=46, color=L.colors(), edgecolors=SURFACE, linewidths=1.2, zorder=3)
+    for xi, v in zip(x, p50):
+        a1.annotate(f"{v:.0f}", (xi, v), xytext=(0, -12), textcoords="offset points", ha="center", va="top",
+                    color=INK, fontsize=8)
+    a1.set_xticks(x, [short(s) for s in L.stages], fontsize=8)
+    a1.set_ylim(0, max(p95.max(), p50.max()) * 1.12)
+    a1.set_ylabel("ms per training step")
+    a1.set_title("Step latency (dots p50, dashed p95)", loc="left", fontsize=9)
+    a2.plot(thr, p50, color=AXIS, linewidth=1.2, zorder=2)
+    a2.scatter(thr, p50, s=46, color=L.colors(), edgecolors=SURFACE, linewidths=1.2, zorder=3)
+    groups: list[list[str]] = []  # stages on (nearly) the same point share one label
+    for s in L.stages:
+        if groups and abs(thr[s] / thr[groups[-1][0]] - 1) < 0.02 and abs(p50[s] / p50[groups[-1][0]] - 1) < 0.02:
+            groups[-1].append(s)
+        else:
+            groups.append([s])
+    for i, g in enumerate(groups):
+        t, v = thr[g[0]], p50[g[0]]
+        a2.annotate("/".join(short(s) for s in g), (t, v), xytext=(6, 2) if i % 2 == 0 else (-6, -4),
+                    textcoords="offset points",
+                    ha="left" if i % 2 == 0 else "right", va="bottom" if i % 2 == 0 else "top", color=INK2,
+                    fontsize=8)
+    a2.set_xlim(0, thr.max() * 1.15)
+    a2.set_ylim(0, p50.max() * 1.12)
+    a2.set_xlabel(f"{L.unit.lower()} / s (median)")
+    a2.set_ylabel("step p50, ms")
+    a2.set_title("Latency vs throughput", loc="left", fontsize=9)
+    fig.tight_layout(w_pad=2.5)
+    plots.save(fig, "16_latency", out)
+    rows = [f"| {label(s, ' ')} | {int(b)} | {a:.1f} | {c:.1f} | {a / b:.2f} | {t:.1f} |"
+            for s, b, a, c, t in zip(L.stages, batch, p50, p95, thr)]
+    return ("Wall-clock time per training step (stages suite, median over runs of each run's p50 / p95), and each "
+            "stage as a point of latency against throughput. Every stage trains the same batch, so lower step "
+            "latency is higher throughput; ms per sample = step p50 / batch.\n\n"
+            f"| stage | batch | step p50 ms | step p95 ms | ms per {L.unit1} | {L.unit1}s/s |\n"
+            "|---|---|---|---|---|---|\n" + "\n".join(rows))
+
+
+def fig_batch_scaling(L: Ladder, out: Path) -> str:
+    """Latency and throughput against batch size, from tools.max_batch rows with the target's model and precision."""
+    mb = pd.read_csv(raw_dir() / "max_batch.csv")
+    prec = str(L.setting(L.stage, "compute.precision"))
+    cl = bool(L.setting(L.stage, "compute.channels_last"))
+    mb = mb[(mb["model"] == L.model) & (mb["precision"] == prec) & (mb["channels_last"].astype(bool) == cl)
+            & mb["ok"].astype(bool)]
+    if mb.empty:
+        print(f"skip 17_batch_scaling: no max_batch rows for {L.model} {prec} channels_last={cl}")
+        return ""
+    g = mb.groupby("batch_size")["step_ms"].median().sort_index()
+    thr = 1000 * g.index.to_numpy() / g.to_numpy()
+    b0 = int(L.setting(L.stage, "run.batch_size"))
+    gpu0 = L.med("gpu_step_ms_p50")[L.stage]
+    wall0, sps0 = L.med("step_ms_p50")[L.stage], L.summary.loc[L.stage, "samples_per_s"]
+    c = L.color[L.stage]
+    fig, (a1, a2) = plt.subplots(1, 2, figsize=(7.2, 3.3))
+    a1.plot(g.index, g.to_numpy(), "o-", color=c, markeredgecolor=SURFACE, zorder=3)
+    a2.plot(g.index, thr, "o-", color=c, markeredgecolor=SURFACE, zorder=3, label="GPU-resident batch (max_batch)")
+    a1.scatter([b0], [wall0], marker="D", s=46, color=INK, zorder=4)
+    a2.scatter([b0], [sps0], marker="D", s=46, color=INK, zorder=4, label=f"{short(L.stage)} timed suite")
+    for xi, v in zip(g.index, thr):
+        a2.annotate(f"{v:.0f}", (xi, v), xytext=(0, 5), textcoords="offset points", ha="center", va="bottom",
+                    color=INK, fontsize=7)
+    for ax in (a1, a2):
+        ax.set_xlabel("batch size")
+        ax.set_xticks(g.index)
+        ax.tick_params(axis="x", labelsize=7)
+        ax.set_ylim(bottom=0)
+    a2.set_ylim(0, max(thr.max(), sps0) * 1.2)
+    a1.set_ylabel("ms per step")
+    a2.set_ylabel(f"{L.unit.lower()} / s")
+    a1.set_title("Latency vs batch", loc="left", fontsize=9)
+    a2.set_title("Throughput vs batch", loc="left", fontsize=9)
+    a2.legend(loc="lower right", fontsize=7)
+    fig.tight_layout(w_pad=2.5)
+    plots.save(fig, "17_batch_scaling", out)
+    sha = ", ".join(sorted(set(mb["git_sha"].astype(str))))
+    return (f"tools.max_batch rows ({L.model}, {prec_name(prec)}, channels_last={cl}, git {sha}; median per batch "
+            f"of {mb.groupby('batch_size').size().max()} sweeps): one synthetic batch resident on the GPU, so no "
+            f"input pipeline and no clock plateau protocol; a scaling shape, not a suite speed. Diamond: "
+            f"{short(L.stage)} in the timed suite at batch {b0}, wall p50 {wall0:.1f} ms (GPU step p50 "
+            f"{gpu0:.1f} ms), {sps0:.1f} {L.unit1}s/s. "
+            + ", ".join(f"batch {b}: {ms:.1f} ms, {t:.0f}/s" for b, ms, t in zip(g.index, g.to_numpy(), thr)) + ".")
+
+
+# Training-split sizes: Food-101 train 75,750 images; GLUE SST-2 train 67,349 sentences
+TRAIN_SET = {"resnet50": 75_750, "bert": 67_349}
+
+
+def tick(stage: str) -> str:
+    return "Base" if stage.endswith("/baseline") else short(stage)
+
+
+def fig_cost(L: Ladder, out: Path) -> str:
+    """GPU energy per sample and time + energy per epoch; with --price-per-hour, money per epoch."""
+    thr = L.summary.loc[L.stages, "samples_per_s"]
+    pw = L.med("power_mean_w")
+    n = TRAIN_SET.get(L.model)
+    j = pw / thr  # W / (samples/s) = J per sample
+    panels = [(j, "{:.3f}", f"GPU energy per {L.unit1} (J)")]
+    if n:
+        minutes = n / thr / 60
+        wh = j * n / 3600
+        panels += [(minutes, "{:.1f}", "Time per epoch (min)"), (wh, "{:.1f}", "GPU energy per epoch (Wh)")]
+        if L.price_per_hour:
+            money = minutes / 60 * L.price_per_hour
+            panels[1] = (money, "{:.3f}", f"Cost per epoch at {L.price_per_hour:g}/GPU-h")
+    x = np.arange(len(L.stages))
+    fig, axes = plt.subplots(1, len(panels), figsize=(7.2, 2.9), squeeze=False)
+    for ax, (vals, f, title) in zip(axes[0], panels):
+        bars(ax, x, vals.to_numpy(), L.colors(), [f.format(v) for v in vals], width=0.65, fontsize=7)
+        ax.set_ylim(0, vals.max() * 1.2)
+        ax.set_xticks(x, [tick(s) for s in L.stages], fontsize=7)
+        ax.set_title(title, loc="left", fontsize=9)
+    fig.tight_layout(w_pad=1.5)
+    plots.save(fig, "18_cost", out)
+    base = L.stages[0]
+    head = f"| stage | power W | {L.unit1}s/s | J per {L.unit1} | x less energy vs {short(base)} |"
+    rows = [f"| {label(s, ' ')} | {pw[s]:.1f} | {thr[s]:.1f} | {j[s]:.3f} | {j[base] / j[s]:.2f}x |"
+            for s in L.stages]
+    if n:
+        head += " min per epoch | Wh per epoch |" + (" cost per epoch |" if L.price_per_hour else "")
+        rows = [r + f" {minutes[s]:.1f} | {wh[s]:.1f} |"
+                + (f" {minutes[s] / 60 * L.price_per_hour:.3f} |" if L.price_per_hour else "")
+                for r, s in zip(rows, L.stages)]
+    return ("Cost of training per stage. Energy = mean GPU board power (NVML, timed window) / samples per second; "
+            "GPU only: CPU, RAM and the rest of the laptop are not metered. "
+            + (f"An epoch is the {L.model} training split, {n:,} {L.unit1}s, at the median suite throughput "
+               "(no evaluation, no first-step compile). " if n else "")
+            + (f"Money = GPU-hours x {L.price_per_hour:g} (--price-per-hour). " if L.price_per_hour else "")
+            + "\n\n" + head + "\n" + "|---" * (head.count("|") - 1) + "|\n" + "\n".join(rows))
+
+
+AMDAHL_FLOOR = 0.01  # a phase counts as changed when it moved by more than 1 % of the old step
+
+
+def amdahl(old: pd.Series, new: pd.Series) -> dict:
+    """Amdahl's law for one change: p = share of the old step in the phases that got faster (by more than
+    AMDAHL_FLOOR of the old step), s = their local speedup; predicted = 1 / ((1 - p) + p / s), limit = 1 / (1 - p)
+    (those phases taking no time at all)."""
+    imp = (old - new) > AMDAHL_FLOOR * old.sum()
+    p = old[imp].sum() / old.sum()
+    if not imp.any():  # nothing moved beyond the noise floor
+        s = 1.0
+    else:
+        s = old[imp].sum() / new[imp].sum() if new[imp].sum() > 0 else np.inf
+    return {"phases": [c for c in old.index if imp[c]], "p": p, "s": s,
+            "pred": 1 / ((1 - p) + p / s), "limit": 1 / (1 - p) if p < 1 else np.inf,
+            "slower_ms": (new - old)[(new - old) > AMDAHL_FLOOR * old.sum()].sum()}
+
+
+def fig_amdahl(L: Ladder, out: Path) -> str:
+    """Per ladder step: measured speedup vs the Amdahl prediction from its phase times; Amdahl curves for the
+    target's change and for what is left (the target's GPU compute share)."""
+    if len(L.stages) < 2:
+        print("skip 19_amdahl: needs a measured previous stage")
+        return ""
+    ph = phase_table(L)
+    thr = L.summary.loc[L.stages, "samples_per_s"]
+    pairs = list(zip(L.stages[:-1], L.stages[1:]))
+    A = {b: {**amdahl(ph.loc[a], ph.loc[b]), "meas": thr[b] / thr[a], "prev": a} for a, b in pairs}
+    fig, (a1, a2) = plt.subplots(1, 2, figsize=(7.2, 3.6), gridspec_kw={"width_ratios": [1.25, 1]})
+    x = np.arange(len(pairs))
+    meas = [A[b]["meas"] for _, b in pairs]
+    pred = [A[b]["pred"] for _, b in pairs]
+    lim = [A[b]["limit"] for _, b in pairs]
+    bars(a1, x, meas, [L.color[b] for _, b in pairs], width=0.6)
+    a1.scatter(x, pred, marker="_", s=260, linewidths=2.2, color=INK, zorder=4, label="Amdahl prediction")
+    for xi, m, pr, li in zip(x, meas, pred, lim):
+        cap = "" if li <= 1.0001 or li > 1e3 else f"\nmax {li:.2f}x" if li < 10 else f"\nmax {li:.0f}x"
+        a1.annotate(f"{m:.2f}x{cap}", (xi, max(m, pr)), xytext=(0, 4),
+                    textcoords="offset points", ha="center", va="bottom", color=INK, fontsize=7)
+    top = max(*meas, *pred) * 1.35
+    a1.axhline(1, color=AXIS, linewidth=1, zorder=1)
+    a1.set_ylim(0, top)
+    a1.set_xticks(x, [f"{tick(a)}→\n{short(b)}" for a, b in pairs], fontsize=7)
+    a1.set_ylabel("speedup over the previous stage")
+    a1.set_title("Each change: measured vs Amdahl", loc="left", fontsize=9)
+    a1.legend(loc="upper left", fontsize=7)
+    t = A[L.stage]
+    smax = max(4.0, 2.5 * t["s"]) if np.isfinite(t["s"]) else 4.0
+    sgrid = np.linspace(1, smax, 200)
+    a2.plot(sgrid, 1 / ((1 - t["p"]) + t["p"] / sgrid), color=L.color[L.stage],
+            label=f"{short(L.stage)}'s change, p = {t['p']:.3f}")
+    a2.scatter([t["s"]], [t["meas"]], marker="D", s=40, color=INK, zorder=4, label="measured")
+    tgt = ph.loc[L.stage]
+    pc = tgt[["Forward", "Backward", "Optimizer"]].sum() / tgt.sum()
+    a2.plot(sgrid, 1 / ((1 - pc) + pc / sgrid), color=MUTED, linestyle="--",
+            label=f"next: GPU compute of {short(L.stage)}, p = {pc:.3f}")
+    a2.plot(sgrid, sgrid, color=AXIS, linewidth=1, zorder=1)
+    a2.annotate("p = 1 (linear)", (smax, smax), xytext=(-4, -10), textcoords="offset points", ha="right",
+                color=MUTED, fontsize=7)
+    a2.set_xlim(1, smax)
+    a2.set_ylim(1, smax * 1.05)
+    a2.set_xlabel("speedup s of the part that is improved")
+    a2.set_ylabel("overall speedup")
+    a2.set_title("Amdahl's law: S = 1 / ((1-p) + p/s)", loc="left", fontsize=9)
+    a2.legend(loc="upper left", fontsize=7)
+    fig.tight_layout(w_pad=2.5)
+    plots.save(fig, "19_amdahl", out)
+    rows = [f"| {short(r['prev'])} → {short(b)} | {', '.join(r['phases']) or '-'} | {r['p']:.3f} | {r['s']:.2f}x | "
+            f"{r['pred']:.3f}x | {r['meas']:.3f}x | {r['limit']:.2f}x | {r['slower_ms']:+.1f} |"
+            for b, r in A.items()]
+    return ("Amdahl's law per change, from the per-phase step times of figure 02 (Other included, so the phases "
+            "add up to the mean step): p = share of the previous stage's step in the phases that got faster by more "
+            f"than {AMDAHL_FLOOR:.0%} of that step (smaller moves are noise), s = "
+            "how much faster they got, prediction 1/((1-p)+p/s), limit 1/(1-p) = those phases costing nothing. "
+            "Measured = ratio of median samples/s. Measured below the prediction = phases that got slower "
+            "(last column, ms per step) or wall-clock vs CUDA-event differences. Right: the target's change as a "
+            f"curve over s; dashed: if only {short(L.stage)}'s GPU compute (forward + backward + optimizer, "
+            f"p = {pc:.3f}) got faster, the whole step could gain at most {1 / (1 - pc):.1f}x.\n\n"
+            "| change | phases that got faster | p | s | predicted | measured | limit | slower phases ms |\n"
+            "|---|---|---|---|---|---|---|---|\n" + "\n".join(rows))
+
+
 def resnet_only(name: str, fn, text: str):
     def draw(L: Ladder, out: Path) -> str:
         if L.model != "resnet50":
@@ -780,6 +1011,14 @@ FIGURES = [
     ("13_stability", fig_stability),
     ("14_variance", fig_variance),
     ("15_time_to_accuracy", fig_time_to_accuracy),
+    ("16_latency", fig_latency),
+    ("17_batch_scaling", fig_batch_scaling),
+    ("18_cost", fig_cost),
+    ("19_amdahl", fig_amdahl),
+    ("20_amdahl_cpu_threads", resnet_only("20_amdahl_cpu_threads", plots.fig_cpu_threads,
+                                          "Amdahl's law across CPU threads: ResNet-50 fwd+bwd on the CPU against "
+                                          "PyTorch intra-op threads (cpu_threads.csv, best of the up/down passes), "
+                                          "with the fit S(p) = 1/((1-f)+f/p) from ceilings.json.")),
 ]
 # Machine figures (PCIe, thermal, roofline) are not per stage: `uv run python -m analysis.plots machine`.
 
@@ -792,12 +1031,15 @@ def main() -> None:
     ap.add_argument("--stability-last", type=int, default=4,
                     help="stages in the per-repeat, runs-vs-clock and stability figures (default 4)")
     ap.add_argument("--out", type=Path, default=None, help="default results/figures/<machine>/stages_<model>_<stage>")
+    ap.add_argument("--price-per-hour", type=float, default=None,
+                    help="GPU-hour price (e.g. a cloud rate) for the money-per-epoch panel of 18_cost")
     args = ap.parse_args()
     if args.machine:
         os.environ["HPC_MACHINE"] = args.machine
         machine_id.cache_clear()
     stage = args.stage.removeprefix("configs/").removesuffix(".toml")
     L = Ladder(stage, args.suite, args.stability_last)
+    L.price_per_hour = args.price_per_hour
     out = args.out or RESULTS / "figures" / machine_id() / f"stages_{stage.replace('/', '_')}"
     out.mkdir(parents=True, exist_ok=True)
     for old in out.glob("[0-9][0-9]_*.png"):  # a figure skipped this time must not survive from an older run
