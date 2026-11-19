@@ -5,7 +5,7 @@
 - pre-flight: passed (tools/profile_run.py refuses to start otherwise)
 - cache: warm (tools.warm_cache ran just before)
 - command: `tools\capture.bat -Model resnet50 -Stage stage4a_channels_last -Tool nsys`
-- saw: TODO (one or two sentences from the GUI; see the guide's walkthrough)
+- saw: `nchwToNhwcKernel` has disappeared from the kernel summary (7.8 %, 154 per step in 3c): the convolutions are NHWC xmma / cutlass kernels and BatchNorm uses the `_channels_last` kernels. Kernels/step 955 → 894. BF16 `CUDAFunctor_add` (9.2 %) and `batch_norm_backward_elemt_channels_last` (8.4 %) now lead
 
 ## Before -> after
 
@@ -71,6 +71,6 @@ Re-check later: `tools\capture.bat -Model resnet50 -Stage stage4a_channels_last 
 
 ## Screenshots
 
-- [ ] `timeline_2steps.png`
-- [ ] the stage view from guide section 6 (baseline: `load_gap.png`)
-- [ ] `kernels_top10.png`
+- [ ] `timeline_2steps.png`: not taken
+- [x] [`top_kernels.png`](top_kernels.png) (stage view): Kernels row expanded per kernel group over ~1.5 steps, plus the summary: no `nchwToNhwc` group
+- [x] [`kernels.png`](kernels.png) (kernel summary, ~35 rows): `CUDAFunctor_add<BFloat16>` 9.2 %, `batch_norm_backward_elemt_channels_last` 8.4 %, `BinaryFunctor` 7.7 %, `batch_norm_backward_reduce_channels_last` 7.0 %; no `nchwToNhwc` / `nhwcToNchw` row

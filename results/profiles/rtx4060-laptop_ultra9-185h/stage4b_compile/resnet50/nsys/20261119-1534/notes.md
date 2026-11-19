@@ -5,7 +5,7 @@
 - pre-flight: passed (tools/profile_run.py refuses to start otherwise)
 - cache: warm (tools.warm_cache ran just before)
 - command: `tools\capture.bat -Model resnet50 -Stage stage4b_compile -Tool nsys -WarmupS 120`
-- saw: TODO (one or two sentences from the GUI; see the guide's walkthrough)
+- saw: `torch.compile`'s `triton_` fused kernels now appear (`triton_red_fused__native_batch_norm_legit_functional` 2.3 % / 2.1 %, `triton_poi_fused_add_max_pool2d_with_indices` 1.9 %, `triton_poi_fused__native_batch_norm` 1.7 %). They replace the eager `CUDAFunctor_add`, `BinaryFunctor` and BatchNorm kernels that led 4a, so the table is now topped by tensor-core GEMM / conv kernels (`ampere_bf16_s1688gemm` 4.2 %, xmma fprop 3.9 %, wgrad 3.8 %). Kernels/step 894 → 753. The optimizer still shows as one `multi_tensor_apply` block per step (3.3 %)
 
 ## Before -> after
 
@@ -71,6 +71,5 @@ Re-check later: `tools\capture.bat -Model resnet50 -Stage stage4b_compile -Tool 
 
 ## Screenshots
 
-- [ ] `timeline_2steps.png`
-- [ ] the stage view from guide section 6 (baseline: `load_gap.png`)
-- [ ] `kernels_top10.png`
+- [ ] `timeline_2steps.png`: not taken
+- [x] [`kernels.png`](kernels.png) (stage view and kernel summary): Kernels row per group over ~3 steps (the `multi_tensor_apply` optimizer block once per step) and the CUDA GPU Kernel Summary with the `triton_` rows

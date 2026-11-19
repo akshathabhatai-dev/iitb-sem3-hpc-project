@@ -5,7 +5,7 @@
 - pre-flight: passed (tools/profile_run.py refuses to start otherwise)
 - cache: warm (tools.warm_cache ran just before)
 - command: `tools\capture.bat -Model resnet50 -Stage stage1b_prefetch -Tool nsys`
-- saw: TODO (one or two sentences from the GUI; see the guide's walkthrough)
+- saw: The H2D copy now overlaps compute. In `memcpy_h2d.png` the ~6.5 ms Memcpy HtoD on Async Copy Engine 1 starts in the step-boundary gap and keeps running while the next step's first kernels run (SMs Active back at ~100 %). The only GPU gap left is ~1.7 ms per step, the `loss.item()` round trip. One `cudaStreamSynchronize` per step instead of 3; GPU busy 89 → 99 %
 
 ## Before -> after
 
@@ -72,6 +72,6 @@ Re-check later: `tools\capture.bat -Model resnet50 -Stage stage1b_prefetch -Tool
 
 ## Screenshots
 
-- [ ] `timeline_2steps.png`
-- [ ] the stage view from guide section 6 (baseline: `load_gap.png`)
-- [ ] `kernels_top10.png`
+- [x] [`timeline_2steps.png`](timeline_2steps.png): two ~590 ms steps with GPU Active / SMs Active continuous; only a thin line at each step boundary; one `cudaStreamSynchronize` per step
+- [x] [`memcpy_h2d.png`](memcpy_h2d.png) (stage view: one step boundary): Memcpy HtoD on Async Copy Engine 1 under the NVTX `load` [6.4 ms], overlapping `fwd`'s first cuDNN kernels; GR Active gap ~1.7 ms
+- [x] [`kernels_top10.png`](kernels_top10.png): unchanged FP32 kernels (`wgrad_alg0_engine` 10.0 %, `dgrad_engine` 8.8 %)

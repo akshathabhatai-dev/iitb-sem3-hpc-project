@@ -4,7 +4,7 @@
 - pre-flight: passed (tools/profile_run.py refuses to start otherwise)
 - cache: warm (tools.warm_cache ran just before)
 - command: `tools\capture.bat -Model resnet50 -Stage baseline -Tool nsys`
-- saw: TODO (one or two sentences from the GUI; see the guide's walkthrough)
+- saw: Each ~820 ms step starts with a ~272 ms `load` on the main thread. During it the kernel row is empty and SMs Active is 0 (`load_gap.png`); then ~547 ms of back-to-back FP32 kernels follow while the CPU sits in a long `cudaStreamSynchronize`. The top kernels are the FP32 cuDNN backward kernels `wgrad_alg0_engine` (10.0 %) and `dgrad_engine` (8.7 %)
 
 ## Numbers (profiled run: shares and counts only, never speeds)
 
@@ -37,6 +37,6 @@
 
 ## Screenshots
 
-- [ ] `timeline_2steps.png`
-- [ ] the stage view from guide section 6 (baseline: `load_gap.png`)
-- [ ] `kernels_top10.png`
+- [x] [`timeline_2steps.png`](timeline_2steps.png): two steps; a ~270 ms GPU-idle gap (`load`) before each ~547 ms burst of kernels; the CPU waits in `cudaStreamSynchronize` while the GPU works
+- [x] [`load_gap.png`](load_gap.png): zoom into one `load` [273 ms]: no kernels, SMs Active 0, only sparse PCIe traffic
+- [x] [`kernels_top10.png`](kernels_top10.png): CUDA GPU Kernel Summary: `wgrad_alg0_engine` 10.0 %, `dgrad_engine` 8.7 %, `scudnn_128x128_relu_small` 8.5 %, `CUDAFunctor_add` 7.3 %, all FP32
