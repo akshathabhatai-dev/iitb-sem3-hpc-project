@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Training Optimisation of ResNet-50</title>
+<style>
+:root {
+  --ink: #1d232b; --muted: #5a6470; --rule: #d5d9de; --accent: #1f5fa8; --soft: #f3f6f9;
+  --data: #2a78d6; --sync: #d8578b; --prec: #d23f3e; --layout: #0f8f9c; --fusion: #8f5f27;
+}
+@page { size: A4; margin: 17mm 16mm 18mm 16mm;
+  @bottom-center { content: counter(page); font: 9pt "Segoe UI", sans-serif; color: #777; }
+  @top-right { content: "ResNet-50 training optimisation on an RTX 4060 Laptop GPU"; font: 8pt "Segoe UI", sans-serif; color: #999; } }
+@page :first { @bottom-center { content: none; } @top-right { content: none; } }
+html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+body { font-family: Cambria, Georgia, "Times New Roman", serif; font-size: 10.4pt; line-height: 1.42; color: var(--ink); background: #fff; margin: 0; }
+h1, h2, h3, h4, .sans, figcaption, caption, table, .card, .toc { font-family: "Segoe UI", Calibri, Arial, sans-serif; }
+h2 { font-size: 17pt; color: var(--accent); border-bottom: 2px solid var(--accent); padding-bottom: 3px; margin: 0 0 10px; break-before: page; break-after: avoid; }
+h3 { font-size: 12.2pt; margin: 16px 0 6px; color: #23364d; break-after: avoid; }
+h4 { font-size: 10.6pt; margin: 12px 0 4px; break-after: avoid; }
+.secnum { color: var(--accent); margin-right: 4px; }
+p { margin: 0 0 7px; text-align: justify; hyphens: auto; }
+ul, ol { margin: 2px 0 8px; padding-left: 20px; }
+li { margin-bottom: 2px; }
+code { font-family: Consolas, "Courier New", monospace; font-size: 8.8pt; background: #f1f3f5; padding: 0 2px; border-radius: 2px; }
+pre { font-family: Consolas, monospace; font-size: 8.4pt; background: #f4f6f8; border: 1px solid var(--rule); padding: 7px 9px; white-space: pre-wrap; break-inside: avoid; margin: 4px 0 9px; line-height: 1.3; }
+a { color: inherit; text-decoration: none; }
+figure { margin: 10px 0 12px; break-inside: avoid; text-align: center; }
+figure img { max-width: 100%; border: 1px solid #e3e6ea; }
+figure img.noborder { border: none; }
+figure.half img { max-width: 78%; }
+figure.wide img { width: 100%; }
+figure .pair { display: flex; gap: 8px; align-items: flex-start; }
+figure .pair img { width: 50%; }
+figcaption { font-size: 8.7pt; color: #39424c; text-align: left; margin-top: 4px; line-height: 1.35; }
+table { border-collapse: collapse; width: 100%; font-size: 8.4pt; margin: 6px 0 12px; break-inside: avoid; }
+table.long { break-inside: auto; }
+caption { caption-side: top; text-align: left; font-size: 8.8pt; color: #39424c; padding-bottom: 4px; }
+th, td { border-bottom: 1px solid var(--rule); padding: 3px 5px; vertical-align: top; text-align: left; }
+th { background: #e9eef4; font-weight: 600; }
+td.n, th.n { text-align: right; white-space: nowrap; }
+tr.hl td { background: #fff7e0; }
+.card { border: 1px solid var(--rule); border-left: 5px solid var(--accent); background: var(--soft); padding: 7px 10px; margin: 6px 0 10px; font-size: 9pt; break-inside: avoid; }
+.card table { margin: 0; font-size: 8.8pt; }
+.card td { border: none; padding: 1px 6px 1px 0; }
+.card td:first-child { font-weight: 600; white-space: nowrap; width: 118px; color: #33475e; }
+.take { border-left-color: #1a8f4c; background: #eef8f1; }
+.next { border-left-color: #c9831b; background: #fdf5e8; }
+.take b.k, .next b.k { display: block; margin-bottom: 2px; font-size: 9.4pt; }
+.badge { display: inline-block; font-family: "Segoe UI", sans-serif; font-size: 7.8pt; color: #fff; border-radius: 3px; padding: 0 5px; margin-right: 3px; }
+.b-data { background: var(--data); } .b-sync { background: var(--sync); } .b-prec { background: var(--prec); }
+.b-layout { background: var(--layout); } .b-fusion { background: var(--fusion); } .b-base { background: #555; } .b-fixed { background: #8a949e; }
+.cols2 { columns: 2; column-gap: 18px; }
+.small { font-size: 8.6pt; }
+.muted { color: var(--muted); }
+.toc div { display: flex; align-items: baseline; font-size: 9.6pt; margin: 1px 0; }
+.toc a { display: flex; }
+.toc .tn { min-width: 34px; color: var(--accent); }
+.toc .dots { flex: 1; border-bottom: 1px dotted #aaa; margin: 0 4px; transform: translateY(-3px); }
+.toc .pg { min-width: 18px; text-align: right; }
+.toc .toc2 { font-weight: 600; margin-top: 4px; }
+.toc .toc3 { padding-left: 20px; font-size: 9pt; }
+.toc .lof { font-size: 8.8pt; }
+.toc .lof .tn { min-width: 64px; }
+.toc .lof .tt { max-width: 560px; }
+/* title page */
+.title { height: 255mm; display: flex; flex-direction: column; justify-content: space-between; break-after: page; }
+.title .band { background: linear-gradient(135deg, #123c6b, #1f5fa8 60%, #2a78d6); color: #fff; padding: 26mm 14mm 16mm; margin: -2mm -2mm 0; }
+.title h1 { font-size: 25pt; line-height: 1.18; margin: 0 0 10px; }
+.title .sub { font-family: "Segoe UI", sans-serif; font-size: 13pt; opacity: .92; line-height: 1.35; }
+.title .meta { font-family: "Segoe UI", sans-serif; font-size: 11pt; line-height: 1.9; padding: 0 4mm; }
+.title .meta b { display: inline-block; width: 110px; color: #33475e; }
+.title .kpis { display: flex; gap: 8px; padding: 0 4mm; }
+.title .kpi { flex: 1; border: 1px solid var(--rule); border-top: 4px solid var(--accent); padding: 8px; font-family: "Segoe UI", sans-serif; }
+.title .kpi .v { font-size: 19pt; font-weight: 700; color: var(--accent); }
+.title .kpi .l { font-size: 8.5pt; color: var(--muted); }
+.kw span { display: inline-block; background: #e9eef4; border-radius: 3px; padding: 0 6px; margin: 0 4px 4px 0; font-family: "Segoe UI", sans-serif; font-size: 8.8pt; }
+.flow { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px 14px; font-family: "Segoe UI", sans-serif; font-size: 8.2pt; margin: 8px 0 10px; }
+.flow .st { border: 1px solid var(--rule); border-top: 4px solid #888; padding: 5px 7px; position: relative; background: #fff; break-inside: avoid; }
+.flow .st b { display: block; font-size: 8.8pt; }
+.flow .st .x { float: right; font-weight: 700; color: #333; }
+.flow .st .bn { color: #8a2c2c; display: block; margin-top: 2px; }
+.flow .st .fx { color: #1a6b3c; display: block; }
+.marker { color: #fff; font-size: 1pt; line-height: 1pt; height: 1pt; overflow: hidden; }
+.eq { font-family: Cambria Math, Cambria, serif; text-align: center; margin: 6px 0 8px; font-size: 11pt; }
+</style>
+</head>
+<body>
+
+<section class="title">
+  <div class="band">
+    <h1>Profiling-Driven Training Optimisation of ResNet-50 on a Power-Capped Laptop GPU</h1>
+    <div class="sub">From 63.8 to 358 images per second (5.61&times;): an eleven-stage ladder of data-pipeline, synchronisation, precision, memory-layout and kernel-fusion optimisations, each measured with repeated timed runs and explained with Nsight Systems and Nsight Compute on an NVIDIA GeForce RTX 4060 Laptop GPU</div>
+  </div>
+  <div class="kpis">
+    <div class="kpi"><div class="v">5.61&times;</div><div class="l">throughput over the baseline<br>63.8 &rarr; 358.0 img/s</div></div>
+    <div class="kpi"><div class="v">88 &rarr; 18 min</div><div class="l">5-epoch fine-tuning time<br>on Food-101</div></div>
+    <div class="kpi"><div class="v">4.0&times;</div><div class="l">less GPU energy per image<br>0.555 &rarr; 0.139 J</div></div>
+    <div class="kpi"><div class="v">11</div><div class="l">configurations, 5 timed runs each<br>(55 valid runs)</div></div>
+  </div>
+  <div class="meta">
+    <div><b>Authors</b>Akshatha Ashok Bhat, Abhishek Ashok Bhat</div>
+    <div><b>Course</b>High-Performance Computing in AI/ML</div>
+    <div><b>Date</b>19 November 2026</div>
+    <div><b>Code repo</b>https://github.com/akshathabhatai-dev/hpc</div>
+    <div><b>Machine</b>RTX 4060 Laptop GPU (8 GB, 50 W) + Intel Core Ultra 9 185H, machine id <code>rtx4060-laptop_ultra9-185h</code></div>
+  </div>
+</section>
+
+<h2 id="abstract" class="nonum" style="break-before: auto">Abstract</h2>
+<p>Training a convolutional network on a laptop is limited by much more than the GPU's arithmetic. We fine-tune an ImageNet-pretrained ResNet-50 on Food-101 on an 8 GB, 50 W RTX 4060 Laptop GPU and apply eleven configurations in a fixed ladder. Each configuration inherits the previous one and changes one optimisation, so the difference between two config files <em>is</em> the optimisation. Every configuration is timed five times in fresh processes, after the GPU's clock and temperature have plateaued, over a 60 s window measured with CUDA events. The throughput is the median of those runs, and a change counts only if it exceeds twice the run-to-run variation. Every step is then explained with an Nsight Systems timeline and kernel summary and, where the arithmetic changed, with Nsight Compute.</p>
+<p>The naive baseline reaches 63.8 img/s because the GPU waits for JPEG decoding during 46&nbsp;% of every step. DataLoader workers (1.55&times;) and a pinned-memory side-stream prefetcher (1.18&times;) remove the waiting and bring training to the 117&nbsp;img/s that the FP32 GPU sustains with no input pipeline at all. Shipping uint8 tensors and reading pre-resized WebDataset shards cut PCIe bytes by 4&times; and CPU work per image by 37&nbsp;%, building a 13&times; input headroom without changing the speed. Removing the per-step host synchronisation and enabling cuDNN autotuning (1.10&times;), TF32 Tensor Cores (1.21&times;) and BF16 autocast (1.75&times;) make the GPU's own work faster. The channels-last layout then removes 219 layout transposes per step (1.19&times;), <code>torch.compile</code> fuses the BatchNorm and element-wise passes into 143 Triton kernels (1.07&times;), and a fused SGD kernel replaces five optimizer launches with one (1.02&times;).</p>
+<p>The final configuration trains at 358 img/s (5.61&times;), finishes five epochs in 18 instead of 88 minutes and uses 4.0&times; less GPU energy per image. GPU kernel time per step falls from 540 to 180&nbsp;ms. After the last stage the GPU is power-capped 100&nbsp;% of the time and its step is two blocks: Tensor Core convolutions running at 77&ndash;91&nbsp;% of the BF16 peak, and BatchNorm passes bounded by BatchNorm's two-pass structure. Every stage's gain matches its Amdahl prediction from the profile within 3&nbsp;% except <code>torch.compile</code>, and the report explains why that one fell short. Accuracy stays within 1.6&nbsp;pp of the baseline. That gap appears with the pre-resized data, not with any compute optimisation, and a second seed is the open item.</p>
+
+<h3 class="nonum notoc" style="margin-top:12px">Keywords</h3>
+<p class="kw"><span>GPU performance engineering</span><span>deep-learning training</span><span>ResNet-50</span><span>data loading</span><span>pinned memory &amp; CUDA streams</span><span>mixed precision (TF32, BF16)</span><span>Tensor Cores</span><span>channels-last (NHWC)</span><span>kernel fusion</span><span>torch.compile / Triton</span><span>roofline model</span><span>Amdahl's law</span><span>Nsight Systems</span><span>Nsight Compute</span><span>energy efficiency</span></p>
+
+<h2 id="contents" class="nonum">Contents</h2>
+<!--TOC-->
+
+<h2 id="lof" class="nonum">List of figures</h2>
+<!--LOF-->
+
+<h2 id="lot" class="nonum">List of tables</h2>
+<!--LOT-->

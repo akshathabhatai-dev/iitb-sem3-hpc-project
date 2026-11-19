@@ -1,0 +1,196 @@
+
+<h2 id="sec-e2e">End-to-end result analysis</h2>
+<h3 id="sec-e2e-tput">The throughput ladder</h3>
+<figure id="fig-waterfall">
+<img src="../../results/figures/rtx4060-laptop_ultra9-185h/final_waterfall_resnet50.png" class="noborder">
+<figcaption>Median training throughput of every stage, each optimisation applied cumulatively (stages suite, 5 runs per stage). Labels: images per second and speedup over the baseline.</figcaption>
+</figure>
+<table id="tab-summary">
+<caption>All stages at a glance (stages suite; step &times; is against the stage each config inherits)</caption>
+<tr><th>Stage</th><th>Area</th><th class="n">img/s</th><th class="n">min&ndash;max</th><th class="n">CV</th><th class="n">step &times;</th><th class="n">vs base</th><th class="n">step p50 ms</th><th>Verdict</th></tr>
+<tr><td>Baseline</td><td><span class="badge b-base">ref</span></td><td class="n">63.8</td><td class="n">62.0&ndash;67.3</td><td class="n">3.3 %</td><td class="n">&ndash;</td><td class="n">1.00&times;</td><td class="n">1002.4</td><td>input-bound</td></tr>
+<tr><td>1a workers</td><td><span class="badge b-data">data</span></td><td class="n">99.1</td><td class="n">90.1&ndash;109.0</td><td class="n">7.2 %</td><td class="n">1.55&times;</td><td class="n">1.55&times;</td><td class="n">645.1</td><td>measurable</td></tr>
+<tr><td>1b prefetch</td><td><span class="badge b-data">data</span></td><td class="n">117.0</td><td class="n">116.0&ndash;118.0</td><td class="n">0.7 %</td><td class="n">1.18&times;</td><td class="n">1.83&times;</td><td class="n">544.8</td><td>measurable; at GPU ceiling</td></tr>
+<tr><td>2a uint8 GPU</td><td><span class="badge b-data">data</span></td><td class="n">117.8</td><td class="n">117.3&ndash;117.9</td><td class="n">0.2 %</td><td class="n">1.01&times;</td><td class="n">1.85&times;</td><td class="n">543.5</td><td>noise (headroom)</td></tr>
+<tr><td>2b shards</td><td><span class="badge b-data">data</span></td><td class="n">117.8</td><td class="n">117.7&ndash;117.9</td><td class="n">0.1 %</td><td class="n">1.00&times;</td><td class="n">1.85&times;</td><td class="n">543.0</td><td>noise (headroom)</td></tr>
+<tr><td>3a no sync + autotune</td><td><span class="badge b-sync">sync</span></td><td class="n">129.7</td><td class="n">128.6&ndash;130.4</td><td class="n">0.5 %</td><td class="n">1.10&times;</td><td class="n">2.03&times;</td><td class="n">492.9</td><td>measurable</td></tr>
+<tr><td>3b TF32</td><td><span class="badge b-prec">precision</span></td><td class="n">157.0</td><td class="n">156.7&ndash;158.3</td><td class="n">0.4 %</td><td class="n">1.21&times;</td><td class="n">2.46&times;</td><td class="n">408.4</td><td>measurable</td></tr>
+<tr><td>3c BF16</td><td><span class="badge b-prec">precision</span></td><td class="n">274.9</td><td class="n">274.1&ndash;275.3</td><td class="n">0.2 %</td><td class="n">1.75&times;</td><td class="n">4.31&times;</td><td class="n">236.2</td><td>measurable; largest step</td></tr>
+<tr><td>4a channels_last</td><td><span class="badge b-layout">layout</span></td><td class="n">328.4</td><td class="n">322.6&ndash;329.6</td><td class="n">0.9 %</td><td class="n">1.19&times;</td><td class="n">5.15&times;</td><td class="n">194.0</td><td>measurable</td></tr>
+<tr><td>4b torch.compile</td><td><span class="badge b-fusion">fusion</span></td><td class="n">352.4</td><td class="n">345.3&ndash;353.9</td><td class="n">1.0 %</td><td class="n">1.07&times;</td><td class="n">5.52&times;</td><td class="n">178.8</td><td>measurable</td></tr>
+<tr class="hl"><td>4c fused SGD (final)</td><td><span class="badge b-fusion">fusion</span></td><td class="n">358.0</td><td class="n">356.9&ndash;358.8</td><td class="n">0.2 %</td><td class="n">1.02&times;</td><td class="n">5.61&times;</td><td class="n">175.0</td><td>noise flag; real by per-run evidence</td></tr>
+</table>
+<figure id="fig-contrib">
+<img src="figures/nf3_speedup_contribution.png" class="noborder">
+<figcaption>Each stage's share of the total 5.61&times;, computed on a log scale (ln(step &times;) / ln 5.61), so that the shares add to 100 %. The data pipeline contributed 35.6 % (almost all from 1a and 1b), sync + autotuning 5.6 %, precision 43.6 % (3c alone 32.5 %), memory layout 10.3 % and kernel fusion 5.0 %.</figcaption>
+</figure>
+
+<h3 id="sec-e2e-time">Where the step time goes</h3>
+<figure id="fig-breakdown">
+<img src="../../results/figures/rtx4060-laptop_ultra9-185h/stages_resnet50_stage4c_fused_opt/02_step_breakdown.png" class="noborder" style="max-width:82%">
+<figcaption>Mean step time split into phases (per-phase CUDA events from the suite; label = wall-clock step p50). The bottleneck migrates down the ladder. The baseline is half data wait. 1a has a 98 ms H2D copy on the compute stream. From 1b on only forward + backward + optimizer remain, and every compute stage shrinks them: backward 372 &rarr; 121 ms, forward 153 &rarr; 55 ms.</figcaption>
+</figure>
+<figure id="fig-kt">
+<img src="figures/nf1_kernel_type_ladder.png" class="noborder">
+<figcaption>GPU kernel time per profiled step by kernel type, every stage (each capture's <code>nsys_cuda_gpu_kern_sum.csv</code>, kernels classified by name; 4c from capture 20261119-1227). Through 2b the GPU's work is the same ~550 ms of FP32 work: the data stages removed waiting, not work. 3a shrinks the FP32 convolutions, 3b moves them to the Tensor Cores and adds transposes, 3c halves every category, 4a removes the transposes, 4b replaces BatchNorm + element-wise with Triton kernels, and 4c shrinks the optimizer. Total 540 &rarr; 180 ms (3.0&times;).</figcaption>
+</figure>
+<figure id="fig-share">
+<img src="figures/nf2_compute_vs_memory_share.png" class="noborder">
+<figcaption>Share of GPU kernel time in arithmetic (convolutions and GEMMs) vs memory-bound passes (BatchNorm, element-wise, transposes, Triton fusions). In the FP32 stages, convolutions are 60&ndash;63 % of GPU time. Once TF32 and BF16 make the math fast, the memory-bound share rises to 49&ndash;55 %, which is what made layout (4a) and fusion (4b) the right next steps. After 4c the step is split 52 % math / 47 % memory passes.</figcaption>
+</figure>
+<p><b>GPU work vs wall time.</b> The GPU kernel time per step fell 3.0&times; (540 &rarr; 180 ms), while the wall-clock step fell 5.7&times; (1002 &rarr; 175 ms). The difference, 1.9&times;, is waiting that the GPU-only view does not show: the data wait and the serialised copy that stages 1a and 1b removed. Both views are needed. A GPU-only optimisation study would have missed a third of the gain, and a wall-clock-only one could not have explained the rest.</p>
+
+<h3 id="sec-e2e-util">GPU utilisation, synchronisation and kernel counts</h3>
+<figure id="fig-gap">
+<img src="figures/nf4_gpu_gap_and_syncs.png" class="noborder">
+<figcaption>Left: the GPU idle gap at each step boundary, read off the timeline screenshots (log scale). It goes from 272 ms (JPEG decode) to 55 ms (pageable copy), then ~1.2&ndash;1.7 ms (the <code>loss.item()</code> sync), then no visible gap from 3a on. Right: GPU busy (% of profiled time, nsys) and <code>cudaStreamSynchronize</code> calls per step. The GPU is 98&ndash;99.5 % busy from 1b on.</figcaption>
+</figure>
+<figure id="fig-counters">
+<img src="../../results/figures/rtx4060-laptop_ultra9-185h/stages_resnet50_stage4c_fused_opt/05_profile_counters.png" class="noborder">
+<figcaption>Profile counters per stage (each stage's latest nsys capture): GPU busy, syncs per step and kernel launches per step. Kernels per step rise to 955 at 3c (BatchNorm splits, transposes, autocast casts) and fall to 894 at 4a and 753 at 4b. GPU busy dips slightly (99.5 &rarr; 98.4 %) as kernels get shorter, the first sign of launch overhead. The CPU still runs ~1.5 steps ahead (longest queue wait 256&ndash;362 ms), so the step is not launch-bound.</figcaption>
+</figure>
+
+<h3 id="sec-e2e-kernels">Kernel efficiency across precisions</h3>
+<figure id="fig-sol" class="half">
+<img src="figures/nf6_ncu_speed_of_light.png" class="noborder" style="max-width:92%">
+<figcaption>Nsight Compute speed of light for every profiled kernel (baseline, 3a, 3b, 3c). The FP32 convolution kernels sit in the middle (latency-bound: 50&ndash;73 % SM at 25&ndash;43 % occupancy). Element-wise kernels and layout transposes sit in the memory-bound corner (92&ndash;96 % memory) at every precision. The TF32 and BF16 Tensor Core kernels (stars) show only 38&ndash;47 % SM throughput, because ncu's SM% counts all pipes, yet they deliver 76&ndash;94 % of their Tensor Core peak. BF16 BatchNorm backward moves to the compute side because it is ALU-bound on address arithmetic.</figcaption>
+</figure>
+
+<h3 id="sec-e2e-amdahl">Forecasts, Amdahl's law and measurements</h3>
+<figure id="fig-amdahl">
+<img src="../../results/figures/rtx4060-laptop_ultra9-185h/stages_resnet50_stage4c_fused_opt/19_amdahl.png" class="noborder">
+<figcaption>Left: each change's measured speedup (bars) against Amdahl's prediction from the phases that got faster (black marks; <i>p</i> = share of the previous step in those phases, <i>s</i> = how much faster they got). Right: the last change as a curve, and dashed, GPU compute at 99.7 % of 4c's step: any further gain must make the GPU kernels faster or fewer.</figcaption>
+</figure>
+<table id="tab-amdahl">
+<caption>Amdahl check per change (from the suite's per-phase times)</caption>
+<tr><th>Change</th><th>Phases that got faster</th><th class="n">p</th><th class="n">s</th><th class="n">Predicted</th><th class="n">Measured</th><th class="n">Limit</th><th>Why measured &lt; predicted</th></tr>
+<tr><td>Base &rarr; 1a</td><td>Data wait</td><td class="n">0.465</td><td class="n">509&times;</td><td class="n">1.865&times;</td><td class="n">1.553&times;</td><td class="n">1.87&times;</td><td>H2D copy +104.8 ms (exposed bottleneck)</td></tr>
+<tr><td>1a &rarr; 1b</td><td>H2D on compute stream</td><td class="n">0.171</td><td class="n">55.8&times;</td><td class="n">1.202&times;</td><td class="n">1.181&times;</td><td class="n">1.21&times;</td><td>fwd/bwd +7.2 ms (lower clock at the cap)</td></tr>
+<tr><td>2b &rarr; 3a</td><td>Backward</td><td class="n">0.695</td><td class="n">1.15&times;</td><td class="n">1.100&times;</td><td class="n">1.101&times;</td><td class="n">3.28&times;</td><td>&ndash;</td></tr>
+<tr><td>3a &rarr; 3b</td><td>Forward, backward</td><td class="n">0.986</td><td class="n">1.21&times;</td><td class="n">1.209&times;</td><td class="n">1.210&times;</td><td class="n">70.7&times;</td><td>&ndash;</td></tr>
+<tr><td>3b &rarr; 3c</td><td>Forward, backward</td><td class="n">0.984</td><td class="n">1.77&times;</td><td class="n">1.749&times;</td><td class="n">1.751&times;</td><td class="n">64.5&times;</td><td>&ndash;</td></tr>
+<tr><td>3c &rarr; 4a</td><td>Forward, backward</td><td class="n">0.973</td><td class="n">1.20&times;</td><td class="n">1.193&times;</td><td class="n">1.195&times;</td><td class="n">37.4&times;</td><td>&ndash;</td></tr>
+<tr><td>4a &rarr; 4b</td><td>Forward</td><td class="n">0.378</td><td class="n">1.34&times;</td><td class="n">1.105&times;</td><td class="n">1.073&times;</td><td class="n">1.61&times;</td><td>backward +5.3 ms (recompute, re-autotune)</td></tr>
+<tr><td>4b &rarr; 4c</td><td>Optimizer</td><td class="n">0.032</td><td class="n">2.74&times;</td><td class="n">1.021&times;</td><td class="n">1.016&times;</td><td class="n">1.03&times;</td><td>&ndash;</td></tr>
+</table>
+<figure id="fig-forecast">
+<img src="figures/nf5_forecast_vs_measured.png" class="noborder">
+<figcaption>The forecast each stage's analysis made from the previous profile, before timing (grey band), against the measured step (red). The BF16 forecast was too cautious, the channels_last one slightly too cautious, the <code>torch.compile</code> one too optimistic (BatchNorm's statistics pass cannot be fused away), and the fused-SGD one within 0.5 %. Forecasts improved as the remaining work became simpler, pure memory streams with known byte counts.</figcaption>
+</figure>
+<p>Where a change sped up one phase and nothing else moved (3a&ndash;4a, 4c), Amdahl's prediction from the suite's own phase times matches the measurement within 0.5 %. The two exceptions are informative. In 1a, removing one bottleneck exposed another (the copy). In 4b, the change made one phase faster and another slower. In both cases the per-phase breakdown, not the headline number, explains the gap.</p>
+
+<h3 id="sec-e2e-power">Power, clock and stability</h3>
+<figure id="fig-power">
+<div class="pair"><img src="../../results/figures/rtx4060-laptop_ultra9-185h/stages_resnet50_stage4c_fused_opt/07_gpu_power_clock.png"><img src="../../results/figures/rtx4060-laptop_ultra9-185h/stages_resnet50_stage4c_fused_opt/14_variance.png"></div>
+<figcaption>Left: mean board power, median SM clock and power-capped share of the timed window. The baseline is capped 56 % of the time at 2055 MHz. From 1b on, every stage runs at ~49.8 W, capped 100 % of the time, at 1650&ndash;1770 MHz. Right: every run's deviation from its stage median; CV from 7.2 % (1a, variable pageable copies) down to 0.1&ndash;0.2 % for the GPU-bound stages.</figcaption>
+</figure>
+<p>On a power-capped GPU, a stage cannot win by drawing more power: from 1b on every stage draws the same ~49.8 W. Gains from 3a to 4c come from doing the same work in fewer cycles (better algorithms, Tensor Cores, fewer bytes) or from doing less work (no transposes, fused passes). The median clock even rises slightly late in the ladder (1650 &rarr; 1770 MHz) at the same power. The same reasoning makes energy per image simply proportional to 1/throughput.</p>
+
+<h3 id="sec-e2e-acc">Accuracy and time to accuracy</h3>
+<figure id="fig-tta">
+<img src="../../results/figures/rtx4060-laptop_ultra9-185h/stages_resnet50_stage4c_fused_opt/15_time_to_accuracy.png" class="noborder" style="max-width:85%">
+<figcaption>Validation accuracy on a fixed 5,000-image subset after each epoch against cumulative training time (<code>converge.csv</code>, one 5-epoch run per stage, seed 0); star = full test set after 5 epochs. Stages 4a&ndash;4c reach every accuracy level in about a fifth of the baseline's time.</figcaption>
+</figure>
+<table id="tab-acc">
+<caption>Full-test accuracy and training time after 5 epochs (seed 0)</caption>
+<tr><th>Stage</th><th class="n">Base</th><th class="n">1a</th><th class="n">1b</th><th class="n">2a</th><th class="n">2b</th><th class="n">3a</th><th class="n">3b</th><th class="n">3c</th><th class="n">4a</th><th class="n">4b</th><th class="n">4c</th></tr>
+<tr><td>Full-test accuracy (%)</td><td class="n">76.70</td><td class="n">76.67</td><td class="n">76.55</td><td class="n">76.65</td><td class="n">75.33</td><td class="n">75.19</td><td class="n">75.33</td><td class="n">75.11</td><td class="n">75.25</td><td class="n">74.82</td><td class="n">75.10</td></tr>
+<tr><td>Training time (min)</td><td class="n">88</td><td class="n">59</td><td class="n">54</td><td class="n">54</td><td class="n">54</td><td class="n">49</td><td class="n">41</td><td class="n">23</td><td class="n">20</td><td class="n">18</td><td class="n">18</td></tr>
+</table>
+<p>The only accuracy step (&minus;1.3 pp) coincides with the shards (2b), a data change, not with any precision, layout or fusion change. The compute stages all lie within a 0.5 pp band (74.8&ndash;75.3 %) that is consistent with seed noise. The suite's speedups carry over to real training: 5-epoch time 88 &rarr; 18 min (4.9&times;, slightly less than 5.61&times; because convergence runs include evaluation and the first-step compile).</p>
+
+<h3 id="sec-e2e-cost">Cost: energy, time, CPU and memory</h3>
+<figure id="fig-cost" class="half">
+<img src="../../results/figures/rtx4060-laptop_ultra9-185h/stages_resnet50_stage4c_fused_opt/18_cost.png" class="noborder">
+<figcaption>GPU energy per image (NVML board power &divide; throughput), time per epoch and energy per epoch (75,750 images) for every stage. GPU only: CPU, RAM and the rest of the laptop are not metered.</figcaption>
+</figure>
+<table id="tab-cost">
+<caption>Resource cost per stage</caption>
+<tr><th>Stage</th><th class="n">Power W</th><th class="n">J / image</th><th class="n">Energy &times;</th><th class="n">min / epoch</th><th class="n">Wh / epoch</th><th class="n">CPU core-ms / img</th><th class="n">Peak VRAM</th><th class="n">TFLOPS (% of precision peak)</th></tr>
+<tr><td>Baseline</td><td class="n">35.4</td><td class="n">0.555</td><td class="n">1.00&times;</td><td class="n">19.8</td><td class="n">11.7</td><td class="n">159.5</td><td class="n">&ndash;</td><td class="n">1.55 (26 %)</td></tr>
+<tr><td>1a</td><td class="n">45.9</td><td class="n">0.463</td><td class="n">1.20&times;</td><td class="n">12.7</td><td class="n">9.7</td><td class="n">18.7</td><td class="n">&ndash;</td><td class="n">2.41 (41 %)</td></tr>
+<tr><td>1b</td><td class="n">49.8</td><td class="n">0.425</td><td class="n">1.31&times;</td><td class="n">10.8</td><td class="n">9.0</td><td class="n">16.4</td><td class="n">&ndash;</td><td class="n">2.84 (48 %)</td></tr>
+<tr><td>2a</td><td class="n">49.7</td><td class="n">0.422</td><td class="n">1.32&times;</td><td class="n">10.7</td><td class="n">8.9</td><td class="n">11.5</td><td class="n">&ndash;</td><td class="n">2.86 (49 %)</td></tr>
+<tr><td>2b</td><td class="n">49.8</td><td class="n">0.422</td><td class="n">1.32&times;</td><td class="n">10.7</td><td class="n">8.9</td><td class="n">10.4</td><td class="n">6.9 GB</td><td class="n">2.86 (49 %)</td></tr>
+<tr><td>3a</td><td class="n">49.8</td><td class="n">0.384</td><td class="n">1.45&times;</td><td class="n">9.7</td><td class="n">8.1</td><td class="n">2.0</td><td class="n">6.4 GB</td><td class="n">3.15 (54 %)</td></tr>
+<tr><td>3b</td><td class="n">49.9</td><td class="n">0.318</td><td class="n">1.75&times;</td><td class="n">8.0</td><td class="n">6.7</td><td class="n">2.0</td><td class="n">6.6 GB</td><td class="n">3.82 (33 % TF32)</td></tr>
+<tr><td>3c</td><td class="n">49.8</td><td class="n">0.181</td><td class="n">3.07&times;</td><td class="n">4.6</td><td class="n">3.8</td><td class="n">1.8</td><td class="n">3.5 GB</td><td class="n">6.67 (28 % BF16)</td></tr>
+<tr><td>4a</td><td class="n">49.8</td><td class="n">0.151</td><td class="n">3.67&times;</td><td class="n">3.8</td><td class="n">3.2</td><td class="n">2.2</td><td class="n">3.5 GB</td><td class="n">7.98 (33 %)</td></tr>
+<tr><td>4b</td><td class="n">49.7</td><td class="n">0.141</td><td class="n">3.94&times;</td><td class="n">3.6</td><td class="n">3.0</td><td class="n">1.9</td><td class="n">3.9 GB</td><td class="n">8.56 (36 %)</td></tr>
+<tr class="hl"><td>4c</td><td class="n">49.7</td><td class="n">0.139</td><td class="n">4.00&times;</td><td class="n">3.5</td><td class="n">2.9</td><td class="n">1.7</td><td class="n">3.9 GB</td><td class="n">8.70 (36 %)</td></tr>
+</table>
+<p>The achieved FLOP rate as a share of the active precision's peak <em>falls</em> after each precision change (54 % FP32 &rarr; 33 % TF32 &rarr; 28 % BF16). The arithmetic got faster than the memory-bound passes around it. The final 36 % of the BF16 peak is not a sign of inefficiency in the Tensor Core kernels (77&ndash;91 % of peak); it reflects the 47 % of GPU time spent in BatchNorm passes that do almost no FLOPs.</p>
+
+<h2 id="sec-disc">Discussion and conclusions</h2>
+<h3 id="sec-disc-lessons">What the ladder teaches</h3>
+<ol>
+<li><b>The bottleneck moves, so the order matters.</b> The baseline was input-bound. Had the compute stages come first, BF16 would have bought almost nothing, because the GPU was idle half the time. Conversely, 2a and 2b bought no speed when they were applied, yet without them the loader's margin over the final GPU demand would have been 3.4&times; instead of 12.9&times; (per-file float: 1,222 img/s vs 358 demanded). The value of an optimisation depends on where the bottleneck is <em>at that moment</em>.</li>
+<li><b>Removing one bottleneck exposes the next, sometimes in a surprising place.</b> 1a made the copy 20&times; slower (CPU contention for the pageable staging), BF16 created more layout transposes than TF32, and <code>torch.compile</code> made the convolutions slightly slower through re-autotuning. Each was only visible in the profile.</li>
+<li><b>Precision is the biggest single lever for a convolutional network on Tensor Cores, but Amdahl applies to it too.</b> TF32 could at most give 1.42&times; because it speeds up only the math. BF16 gave 1.75&times; because it also halves the bytes of the memory-bound half. The remaining 12 % to the ideal 2&times; is fully accounted for by BatchNorm's implementation, transposes and the FP32 optimizer.</li>
+<li><b>Memory-bound work is bounded by passes, not by FLOPs.</b> After 4c, 47 % of the GPU time is BatchNorm passes that do almost no arithmetic. Fusion removed the passes it could; BatchNorm's two-pass structure in training is the structural floor.</li>
+<li><b>On a power-capped GPU, efficiency is per-cycle work.</b> From 1b on the GPU draws a constant ~49.8 W. Every later gain came from fewer cycles per image, and energy per image fell in exact proportion (4.0&times;).</li>
+<li><b>Measurement discipline decides what counts.</b> Five fresh-process runs after a thermal plateau, a 2&times;CV noise rule, and speeds never taken from a profiled run. Under that discipline, the two zero-gain data stages were reported as such, and the small 4c gain was accepted only on per-run evidence. Two profiles of the same configuration differed by 4.9 % in kernel time (per-process autotuning), which would have corrupted a profile-based speed comparison.</li>
+<li><b>Forecasting before measuring sharpens the analysis.</b> Every stage after 3b was forecast from the previous profile. The misses (3c too cautious, 4b too optimistic) were each explained afterwards from kernel-level evidence, which is what turned the profile from a picture into a model.</li>
+</ol>
+<h3 id="sec-disc-concl">Conclusions</h3>
+<table id="tab-concl">
+<caption>What each stage removed, and the evidence</caption>
+<tr><th>Stage</th><th>Bottleneck it removed</th><th class="n">step &times;</th><th class="n">vs base</th><th>Key evidence</th></tr>
+<tr><td>1a workers</td><td>JPEG decode on the training thread</td><td class="n">1.55</td><td class="n">1.55</td><td>load share 33 % &rarr; 0 %; 19 idle gaps &rarr; 0</td></tr>
+<tr><td>1b prefetch</td><td>Pageable H2D copy serialised on the compute stream</td><td class="n">1.18</td><td class="n">1.83</td><td>copy 98 &rarr; 0 ms on the compute stream; GPU busy 89 &rarr; 99 %; at the 117 img/s ceiling</td></tr>
+<tr><td>2a uint8 GPU</td><td>None left (GPU-bound); headroom</td><td class="n">1.01</td><td class="n">1.85</td><td>H2D bytes &divide;4, CPU per image &minus;30 %</td></tr>
+<tr><td>2b shards</td><td>None left; headroom, no cold-cache wall</td><td class="n">1.00</td><td class="n">1.85</td><td>supply 2,103 &rarr; 4,608 img/s; cold = warm</td></tr>
+<tr><td>3a no sync + autotune</td><td>Heuristic FP32 conv algorithms; per-step sync</td><td class="n">1.10</td><td class="n">2.03</td><td>backward 378 &rarr; 328 ms; syncs 1 &rarr; 0</td></tr>
+<tr><td>3b TF32</td><td>Convolutions on FP32 CUDA cores, Tensor Cores idle</td><td class="n">1.21</td><td class="n">2.46</td><td>conv/GEMM 295 &rarr; 201 ms; Tensor share 0 &rarr; 37 %</td></tr>
+<tr><td>3c BF16</td><td>4-byte values for math and every memory-bound pass</td><td class="n">1.75</td><td class="n">4.31</td><td>same-layer wgrad 2.41&times;, fprop 1.89&times;, add exactly half the bytes</td></tr>
+<tr><td>4a channels_last</td><td>NCHW&harr;NHWC transposes around every BF16 conv</td><td class="n">1.19</td><td class="n">5.15</td><td>transposes 219 &rarr; 0 per step; kernel time 237 &rarr; 198 ms</td></tr>
+<tr><td>4b torch.compile</td><td>Separate memory passes for BN apply, ReLU, add, pool</td><td class="n">1.07</td><td class="n">5.52</td><td>699 ATen launches / 102 ms &rarr; 143 Triton kernels / 84 ms</td></tr>
+<tr><td>4c fused SGD</td><td>Five foreach passes of the SGD update</td><td class="n">1.02</td><td class="n">5.61</td><td>optimizer 6.1 &rarr; 2.3 ms; every 4c run faster than every 4b run</td></tr>
+</table>
+<p>Starting from a naive PyTorch loop that trained ResNet-50 at 63.8 img/s, ten one-change stages brought training on a 50 W laptop GPU to 358 img/s (<b>5.61&times;</b>). Five-epoch fine-tuning dropped from 88 to 18 minutes, GPU energy per image from 0.555 to 0.139 J, VRAM from 6.6 to 3.9 GB, and CPU work per image from 159.5 to 1.7 core-ms. Each step was chosen from the previous step's profile and confirmed by the next. The final configuration is compute-bound in the sense that matters: the GPU is busy 98&ndash;99 % of the time and power-capped 100 % of the time. Its Tensor Core convolutions run at 77&ndash;91 % of the BF16 peak, and the remaining memory-bound work is at BatchNorm's two-pass structural minimum. Another rung chasing a few percent would change little. The open item is accuracy (75.10 % vs 76.70 % with one seed), which appeared at the data stage 2b, not at any compute stage.</p>
+
+<h2 id="sec-limits">Limitations and future work</h2>
+<h3 id="sec-limits-l">Limitations</h3>
+<ul>
+<li><b>One machine, one power limit.</b> All results come from one RTX 4060 Laptop GPU at 50 W with one CPU. Absolute speeds and some trade-offs (for example the clock rising with BF16, or the copy contention in 1a) are specific to this power-limited laptop.</li>
+<li><b>One seed per stage for accuracy.</b> Run-to-run accuracy spread was not measured, so the &minus;1.3 pp step at 2b and the 74.8&ndash;75.3 % band of the compute stages cannot be separated from seed noise. Convergence runs are 5 epochs of fine-tuning, not training to convergence.</li>
+<li><b>Two changes per config in two places.</b> 3a combines removing the sync with cuDNN autotuning, and 2b combines the shard format with pre-resizing. The profile attributes almost all of 3a's gain to autotuning, and the decode-cost measurements attribute most of 2b's supply gain to pre-resizing, but neither split was timed directly.</li>
+<li><b>Profiler variability.</b> Under nsys the clocks are not locked and cuDNN re-autotunes per process, so two captures of the same configuration differed by up to 4.9 % in kernel time (4c). Profiles are therefore used only for shares, counts and explanations, never for speeds.</li>
+<li><b>Coverage gaps.</b> No Nsight Compute capture exists for 4a, 4b or 4c, so the fused Triton kernels' DRAM efficiency is unmeasured. No timeline screenshot was taken for 4a&ndash;4c. Cold-cache runs exist only for the baseline, 2a and 2b. The 3b kernel-summary screenshot was exported from the 3a report, so 3b's kernel shares come from its CSV export. The nsys notes' "kernel launches per step" counts only <code>cudaLaunchKernel</code> and undercounts Triton launches (<code>cuLaunchKernel</code>) from 4b on.</li>
+<li><b>Energy is GPU-only.</b> NVML board power; the CPU, RAM and the rest of the laptop are not metered.</li>
+<li><b>Fixed batch size and recipe.</b> Batch 64 and the learning-rate schedule are held fixed by design. Larger batches with learning-rate scaling [19] could change time-to-accuracy but not throughput, which is flat from batch 32 upward.</li>
+</ul>
+<h3 id="sec-limits-f">Future work</h3>
+<ol>
+<li><b>Resolve the accuracy question.</b> Run the final configuration with a second seed (<code>--seed 1</code>), and if the gap stays, 2a and 2b too. This decides whether pre-resizing to 256 px changed what the model learns, and would show whether the fix is to keep full-size images in the shards.</li>
+<li><b>"After" profiles.</b> nsys and ncu captures of the final configuration, compared against the baseline, including an ncu capture of the top <code>triton_red</code> BatchNorm reduction. That shows whether the fused reductions stream at DRAM speed like the ATen kernels did (92&ndash;96 %), the one place where 47 % of the step could still hide slack.</li>
+<li><b>Data &times; compute matrix.</b> Time each loader level (baseline, 1b, 2b) under each compute level (FP32, 4a, 4c) to show the bottleneck moving directly: faster compute only pays once the loader keeps up.</li>
+<li><b>CUDA graphs.</b> <code>torch.compile(mode="reduce-overhead")</code> removes launch overhead. With the GPU 98&ndash;99 % busy and the CPU ~1.5 steps ahead, the gain is bounded by the ~1.4 % idle time; a measurement would turn that bound into a number. <code>max-autotune</code> could win back the 4 ms of convolution time 4b lost.</li>
+<li><b>Fuse BatchNorm away at inference-like cost.</b> Replacing BatchNorm with normalisation-free blocks or folding it would attack the structural floor, but changes the model and its accuracy, so it lies outside a pure systems ladder.</li>
+<li><b>Power-limit sensitivity.</b> The 50 W cap is the largest remaining lever. It is a machine setting outside the ladder, and changing it would invalidate every comparison on this machine, but a separate sweep would quantify how much speed a higher limit buys at what energy cost.</li>
+</ol>
+
+<h2 id="sec-refs" class="nonum">References</h2>
+<ol class="small">
+<li>K. He, X. Zhang, S. Ren, J. Sun. Deep residual learning for image recognition. <i>CVPR</i>, 2016.</li>
+<li>L. Bossard, M. Guillaumin, L. Van Gool. Food-101: mining discriminative components with random forests. <i>ECCV</i>, 2014.</li>
+<li>R. Wightman, H. Touvron, H. J&eacute;gou. ResNet strikes back: an improved training procedure in timm. arXiv:2110.00476, 2021.</li>
+<li>P. Micikevicius et al. Mixed precision training. <i>ICLR</i>, 2018.</li>
+<li>D. Kalamkar et al. A study of BFLOAT16 for deep learning training. arXiv:1905.12322, 2019.</li>
+<li>S. Williams, A. Waterman, D. Patterson. Roofline: an insightful visual performance model for multicore architectures. <i>Communications of the ACM</i> 52(4), 2009.</li>
+<li>G. M. Amdahl. Validity of the single processor approach to achieving large scale computing capabilities. <i>AFIPS Spring Joint Computer Conference</i>, 1967.</li>
+<li>J. Ansel et al. PyTorch 2: faster machine learning through dynamic Python bytecode transformation and graph compilation. <i>ASPLOS</i>, 2024.</li>
+<li>A. Paszke et al. PyTorch: an imperative style, high-performance deep learning library. <i>NeurIPS</i>, 2019.</li>
+<li>S. Chetlur et al. cuDNN: efficient primitives for deep learning. arXiv:1410.0759, 2014.</li>
+<li>P. Tillet, H. T. Kung, D. Cox. Triton: an intermediate language and compiler for tiled neural network computations. <i>MAPL</i>, 2019.</li>
+<li>NVIDIA. Nsight Systems User Guide. docs.nvidia.com/nsight-systems.</li>
+<li>NVIDIA. Nsight Compute Profiling Guide (speed of light, roofline, occupancy). docs.nvidia.com/nsight-compute.</li>
+<li>NVIDIA. NVIDIA Ada GPU Architecture whitepaper, 2022; and CUDA C++ Best Practices Guide (pinned memory, streams, asynchronous copies).</li>
+<li>PyTorch. Performance Tuning Guide; CUDA semantics; torch.optim fused implementations. pytorch.org/docs.</li>
+<li>J. Mohan, A. Phanishayee, A. Raniwala, V. Chidambaram. Analyzing and mitigating data stalls in DNN training. <i>PVLDB</i> 14(5), 2021.</li>
+<li>A. Aizman, G. Maltby, T. Breuel. High performance I/O for large scale deep learning (WebDataset). <i>IEEE BigData</i>, 2019.</li>
+<li>S. Ioffe, C. Szegedy. Batch normalization: accelerating deep network training by reducing internal covariate shift. <i>ICML</i>, 2015.</li>
+<li>P. Goyal et al. Accurate, large minibatch SGD: training ImageNet in 1 hour. arXiv:1706.02677, 2017.</li>
+<li>P. Mattson et al. MLPerf Training benchmark. <i>MLSys</i>, 2020.</li>
+<li>Course notes, High-Performance Computing in AI/ML (profiling, roofline, Amdahl, memory hierarchy), as distilled in the project's <code>docs/PROFILING_CONCEPTS.md</code>.</li>
+</ol>

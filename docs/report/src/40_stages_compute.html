@@ -1,0 +1,358 @@
+
+<!-- ============================== 3a ============================== -->
+<h2 id="sec-s3a">Stage 3a: no per-step sync, cuDNN autotuning</h2>
+<div class="card">
+<table>
+<tr><td>Focus area</td><td><span class="badge b-sync">sync + autotuning</span> The host sync (box 8) and the convolution algorithm choice in forward and backward (boxes 5&ndash;6 in [[fig-pipeline]]). First compute stage.</td></tr>
+<tr><td>Change</td><td><code>[compute] sync_every_step = false</code> (no <code>loss.item()</code> after every step, so the CPU may run ahead of the GPU) and <code>cudnn_benchmark = true</code> (time every algorithm per convolution shape once and cache the fastest; shapes are fixed at 64&times;3&times;224&times;224).</td></tr>
+<tr><td>Result</td><td><b>129.7 img/s, step &times;1.10</b> (measurable; CVs 0.5 % and 0.1 %), 2.03&times; over baseline. The first stage above the 117 img/s FP32 ceiling, because it changes the GPU work itself.</td></tr>
+</table>
+</div>
+<h3 id="sec-s3a-time">Timing result</h3>
+<table id="tab-s3a">
+<caption>Stage 3a vs 2b</caption>
+<tr><th>Metric</th><th class="n">2b</th><th class="n">3a</th><th>Change</th></tr>
+<tr><td>Throughput</td><td class="n">117.8 img/s</td><td class="n">129.7 img/s</td><td>&times;1.10 (128.6&ndash;130.4)</td></tr>
+<tr><td>Step p50 / GPU step p50</td><td class="n">543.0 / 542.3 ms</td><td class="n">492.9 / 493.3 ms</td><td>&minus;50 ms</td></tr>
+<tr><td>Forward / backward / optimizer</td><td class="n">157.4 / 377.6 / 6.5 ms</td><td class="n">159.0 / 328.2 / 6.5 ms</td><td>only <b>backward</b> moved: &minus;49.4 ms</td></tr>
+<tr><td>cuDNN convolution time (nsys)</td><td class="n">352.2 ms</td><td class="n">301.8 ms</td><td>&minus;50.4 ms, matches the backward drop</td></tr>
+<tr><td>Syncs per step / GPU span</td><td class="n">1 / 99.83 %</td><td class="n">0 / 99.99 %</td><td>&asymp; 0.9 ms per step from the sync</td></tr>
+<tr><td>Kernels per step</td><td class="n">679</td><td class="n">716</td><td>+37: split-K reductions, Winograd transforms</td></tr>
+<tr><td>CPU per image</td><td class="n">10.4 core-ms</td><td class="n">2.0 core-ms</td><td>no spin-waiting in <code>cudaStreamSynchronize</code></td></tr>
+<tr><td>Achieved FLOP rate</td><td class="n">2.86 TFLOPS (49 %)</td><td class="n">3.15 TFLOPS (54 % of FP32)</td><td></td></tr>
+</table>
+<p><b>Which of the two changes did it?</b> Both are in one config, but the profile separates them. The GPU span rose only from 99.83 % to 99.99 %, about 0.9 ms per step and ~2 % of the 50 ms gained. The rest is shorter convolution kernels, which only the algorithm choice can explain. The clock moved by +0.9 % only. Amdahl: backward was 69.5 % of the step and became 1.15&times; faster, predicting 1.100&times;; measured 1.101&times;.</p>
+
+<h3 id="sec-s3a-prof">Profile evidence: the CPU runs ahead, the kernels change</h3>
+<figure id="fig-s3a-tl">
+<img src="../../results/profiles/rtx4060-laptop_ultra9-185h/stage3a_nosync/resnet50/nsys/20261116-1715/timeline_2steps.png">
+<figcaption>Stage 3a, two steps (capture 20261116-1715). The GPU rows are solid with no step-boundary notch. The CUDA API row has no <code>cudaStreamSynchronize</code>; instead there are clusters of blue blocks, launches that block because the GPU's launch queue is full. The CPU's <code>step</code> ranges (220&ndash;525 ms) no longer line up with the GPU-projected ones (0.5&ndash;1.26 s), because the projection includes work queued from earlier steps.</figcaption>
+</figure>
+<table id="tab-s3a-ss">
+<caption>Reading the 2b and 3a timelines side by side ([[fig-s2b-tl]] and [[fig-s3a-tl]])</caption>
+<tr><th>What to look at</th><th>2b</th><th>3a</th><th>Meaning</th></tr>
+<tr><td>GR Active / SMs Active</td><td>A thin notch at every step boundary</td><td>No periodic notch</td><td>The ~1 ms per-step idle gap is gone</td></tr>
+<tr><td>CUDA API row</td><td>One long green <code>cudaStreamSynchronize</code> per step</td><td>No green; blue blocking launches during <code>fwd</code></td><td>The CPU now waits for queue slots, not for the GPU to drain</td></tr>
+<tr><td>CPU vs GPU-projected <code>step</code></td><td>Same lengths (553.5 vs 552.8 ms)</td><td>CPU 487&ndash;524 ms vs projected 0.98&ndash;1.27 s</td><td>The CPU runs ~1&ndash;2 steps ahead</td></tr>
+<tr><td><code>fwd</code> range</td><td>Projected 156&ndash;163 ms; CPU short</td><td>Projected 158&ndash;161 ms; CPU 294&ndash;316 ms</td><td>From 3a on, CPU phase ranges show where the CPU waited, not GPU time</td></tr>
+<tr><td>Tensor Active ([[fig-s3a-tensor]])</td><td>not shown</td><td>Flat at 0 %</td><td>Still all FP32 CUDA-core work</td></tr>
+</table>
+<figure id="fig-s3a-tensor">
+<img src="../../results/profiles/rtx4060-laptop_ultra9-185h/stage3a_nosync/resnet50/nsys/20261116-1715/timeline_2steps_tensor_active.png">
+<figcaption>Stage 3a, the same two steps with the SM Issue and Tensor Active rows expanded. SM Instructions and SM Issue are dense and blue, and Tensor Active is empty for the whole capture. Autotuning chose different FP32 algorithms, but the Tensor Cores are still idle: the opening for stage 3b.</figcaption>
+</figure>
+<figure id="fig-s3a-k">
+<img src="../../results/profiles/rtx4060-laptop_ultra9-185h/stage3a_nosync/resnet50/nsys/20261116-1715/kernels_top20.png">
+<figcaption>Stage 3a, CUDA GPU Kernel Summary, top 20. The implicit-GEMM <code>scudnn_128x64_stridedB_small</code> now leads (9.3 %). The generic <code>wgrad_alg0_engine</code> and <code>dgrad_engine</code>, the top two in 2b, fell to 3.5 % each and kept only their long launches (dgrad average 2.4 &rarr; 4.3 ms). New autotuned algorithms appear: <code>wgrad_alg1_engine</code> (5.0 %, 14 per step), <code>splitK_interior</code> (3.9 %), <code>sgemm_128x128_nt</code> (3.1 %) and <code>winograd_128x128</code> (2.4 %).</figcaption>
+</figure>
+<table id="tab-s3a-k">
+<caption>Backward-convolution kernel families, 2b vs 3a (total ms over 20 profiled steps)</caption>
+<tr><th>Kernel family</th><th class="n">2b</th><th class="n">3a</th></tr>
+<tr><td><code>wgrad_alg0_engine</code> (generic direct weight gradient, 3 variants)</td><td class="n">2,346 (21.1 %)</td><td class="n">815 (8.2 %)</td></tr>
+<tr><td><code>dgrad_engine</code> (generic direct data gradient)</td><td class="n">974 (8.8 %)</td><td class="n">484 (4.9 %)</td></tr>
+<tr><td><code>wgrad_alg1_engine</code></td><td class="n">&ndash;</td><td class="n">755 (7.5 %)</td></tr>
+<tr><td><code>scudnn_..._splitK</code> (split-K implicit GEMM)</td><td class="n">&ndash;</td><td class="n">558</td></tr>
+<tr><td><code>ampere_sgemm_128x128_nt</code></td><td class="n">&ndash;</td><td class="n">311</td></tr>
+<tr><td><code>scudnn_winograd_128x128</code></td><td class="n">&ndash;</td><td class="n">236</td></tr>
+</table>
+<p>Read by <em>Instances</em>, not only Time %: 21 of 35 weight-gradient launches per step moved from <code>wgrad_alg0</code> to other algorithms, and 14 of 20 <code>dgrad_engine</code> launches moved away. Element-wise add, ReLU and BatchNorm rows are identical in count and duration (33 / 49 / 11 per step), so <code>cudnn.benchmark</code> touched only convolutions and the comparison is fair.</p>
+<h3 id="sec-s3a-ncu">Nsight Compute: why the new algorithm is faster</h3>
+<figure id="fig-s3a-occ">
+<div class="pair"><img src="../../results/profiles/rtx4060-laptop_ultra9-185h/baseline/resnet50/ncu/20261112-2212/wgrad_alg0_engine/Occupancy.png"><img src="../../results/profiles/rtx4060-laptop_ultra9-185h/stage3a_nosync/resnet50/ncu/20261117-1136/wgrad_alg1_engine/Occupancy.png"></div>
+<figcaption>Occupancy, baseline <code>wgrad_alg0_engine</code> (left) vs 3a <code>wgrad_alg1_engine</code> (right). alg0 uses 118 registers per thread, so only 2 blocks fit per SM (33 % theoretical occupancy). alg1 uses 66 registers, so 3 blocks fit (50 % theoretical, 43 % achieved). Check by hand: 120 regs &times; 32 &times; 8 warps = 30,720 per block, 65,536 / 30,720 = 2 blocks; 72 &times; 32 &times; 8 = 18,432, giving 3 blocks.</figcaption>
+</figure>
+<table id="tab-s3a-ncu">
+<caption>Baseline vs 3a Nsight Compute (clocks locked at 1.62 GHz)</caption>
+<tr><th>Kernel</th><th class="n">SM %</th><th class="n">Mem %</th><th class="n">FMA %</th><th class="n">Tensor %</th><th class="n">Regs</th><th class="n">Occ. th./ach.</th><th class="n">% FP32 peak</th></tr>
+<tr><td>B: <code>wgrad_alg0_engine</code></td><td class="n">53.0</td><td class="n">52.9</td><td class="n">42.3</td><td class="n">0</td><td class="n">118</td><td class="n">33.3 / 32.9</td><td class="n">39</td></tr>
+<tr><td>3a: <code>wgrad_alg1_engine</code> (new)</td><td class="n">54.7</td><td class="n">64.3</td><td class="n">41.1</td><td class="n">0</td><td class="n">66</td><td class="n">50.0 / 43.0</td><td class="n">34</td></tr>
+<tr><td>3a: <code>splitK_interior</code> (new)</td><td class="n">49.6</td><td class="n">72.8</td><td class="n">40.7</td><td class="n">0</td><td class="n">128</td><td class="n">25.0 / 23.6</td><td class="n">41</td></tr>
+<tr><td>B: conv1 fwd <code>relu_xregs_large</code></td><td class="n">73.3</td><td class="n">55.5</td><td class="n">52.5</td><td class="n">0</td><td class="n">160</td><td class="n">25.0 / 24.8</td><td class="n">52</td></tr>
+<tr><td>3a: conv1 fwd <code>relu_medium</code></td><td class="n">70.7</td><td class="n">54.0</td><td class="n">51.1</td><td class="n">0</td><td class="n">128</td><td class="n">33.3 / 33.1</td><td class="n">51</td></tr>
+<tr><td>3a: <code>bn_bw_1C11_singleread</code></td><td class="n">34.8</td><td class="n">79.5</td><td class="n">13.4</td><td class="n">0</td><td class="n">43</td><td class="n">66.7 / 64.5</td><td class="n">2</td></tr>
+</table>
+<p>The Tensor pipe is 0 % in every kernel, before and after: 3a changes <em>which</em> FP32 algorithm runs, not which hardware unit. The split-K kernel uses a grid of 4 output tiles &times; 56 reduction slices (224 blocks instead of 4) to fill the 24 SMs. conv1 is the only same-layer pair, and autotuning did not make it faster (+2.8 % cycles). BatchNorm backward is memory-bound (DRAM 79.5 %, ~1 FLOP/byte) and outside 3a's reach.</p>
+<div class="card take"><b class="k">Takeaway</b>Removing the sync was worth only ~1 ms per step once 1b had hidden the copy. Almost all of the 1.10&times; came from <b>cuDNN autotuning</b> of the backward convolutions. It also cut CPU per image 5&times;, because the main thread no longer spin-waits. The GPU is now <b>compute-bound on FP32 CUDA cores</b>: convolutions are 59 % of GPU time at 54 % of the FP32 peak, while the Tensor Cores, with twice the peak in TF32, sit idle.</div>
+<div class="card next"><b class="k">Next step &rarr; Stage 3b</b>Enable TF32 so convolutions and GEMMs run on the Tensor Cores (measured TF32 peak 11.5 vs FP32 5.88 TFLOPS). Amdahl ceiling: convolutions/GEMMs are 295 of 500 ms (59 %), so at most 1.42&times; even if every one ran 2&times; faster.</div>
+
+<!-- ============================== 3b ============================== -->
+<h2 id="sec-s3b">Stage 3b: TF32 on the Tensor Cores</h2>
+<div class="card">
+<table>
+<tr><td>Focus area</td><td><span class="badge b-prec">precision</span> Arithmetic unit for convolutions and GEMMs in forward and backward (boxes 5&ndash;6).</td></tr>
+<tr><td>Change</td><td><code>[compute] precision = "tf32"</code>: <code>hpc/precision.py</code> sets <code>torch.backends.cuda.matmul.fp32_precision</code> and <code>torch.backends.cudnn.conv.fp32_precision</code> to <code>"tf32"</code>. Tensors stay FP32 in memory; inside a convolution the Tensor Cores round inputs to TF32 and accumulate in FP32. Element-wise ops, BatchNorm and the optimizer are unchanged.</td></tr>
+<tr><td>Result</td><td><b>157.0 img/s, step &times;1.21</b> (measurable), 2.46&times; over baseline; 3.82 TFLOPS = 33 % of the TF32 peak.</td></tr>
+</table>
+</div>
+<h3 id="sec-s3b-where">Where the 85 ms went, and why not 2&times;</h3>
+<table id="tab-s3b">
+<caption>GPU kernel time per step by kernel type, 3a vs 3b (nsys); suite GPU step p50 493.3 &rarr; 406.3 ms (&minus;87.0)</caption>
+<tr><th>GPU ms per step</th><th class="n">3a</th><th class="n">3b</th><th class="n">Change</th><th>Reading</th></tr>
+<tr><td>Conv/GEMM on Tensor Cores (TF32)</td><td class="n">0</td><td class="n">154.6</td><td class="n">+154.6</td><td>The layers that moved to Tensor Cores</td></tr>
+<tr><td>Conv/GEMM on FP32 CUDA cores</td><td class="n">295.1</td><td class="n">46.4</td><td class="n">&minus;248.7</td><td>Together 295 &rarr; 201 ms: convolution math 1.47&times; faster</td></tr>
+<tr><td>Layout transposes NCHW&harr;NHWC</td><td class="n">0</td><td class="n">22.1</td><td class="n">+22.1</td><td>New: 129 kernels per step around the Tensor Core convolutions</td></tr>
+<tr><td>BatchNorm forward + backward</td><td class="n">90.8</td><td class="n">85.5</td><td class="n">&minus;5.3</td><td>Not touched by TF32</td></tr>
+<tr><td>Elementwise (ReLU, residual add, pool, loss)</td><td class="n">104.9</td><td class="n">99.5</td><td class="n">&minus;5.4</td><td>Not touched by TF32</td></tr>
+<tr><td>Optimizer + other</td><td class="n">9.6</td><td class="n">6.9</td><td class="n">&minus;2.7</td><td>Fewer cuDNN helper kernels</td></tr>
+<tr><td><b>Total</b></td><td class="n"><b>500.3</b></td><td class="n"><b>415.2</b></td><td class="n"><b>&minus;85.1</b></td><td>Agrees with the suite (&minus;87.0)</td></tr>
+</table>
+<p>TF32 doubles the peak only for convolution/GEMM arithmetic, 59 % of 3a's GPU time, so the Amdahl ceiling was 1.42&times;. The realised 1.21&times; is lower for three reasons: 46 ms of convolutions stayed on FP32 (conv1 has 3 input channels; TF32 kernels need channel counts aligned to 4); cuDNN added 22 ms of layout transposes; and some Tensor Core GEMMs are memory-bound. After 3b, about 207 of 415 ms (50 %) is memory-bound work.</p>
+<h3 id="sec-s3b-prof">Profile evidence: Tensor Active lights up</h3>
+<figure id="fig-s3b-tl">
+<img src="../../results/profiles/rtx4060-laptop_ultra9-185h/stage3b_tf32/resnet50/nsys/20261117-2159/timeline_2steps.png">
+<figcaption>Stage 3b, two steps (capture 20261117-2159). The Tensor Active row shows dense green bursts inside the <code>fwd</code> and <code>bwd</code> ranges, and SM Instructions turns partly green (Tensor Core MMA instructions). Tensor Active drops out where BatchNorm, element-wise or transpose kernels run. CPU steps are ~410 ms (3a: ~500 ms); projected <code>fwd</code> 142&ndash;147 ms matches the suite's 142.0 ms.</figcaption>
+</figure>
+<table id="tab-s3b-ss">
+<caption>Reading the 3a and 3b timelines side by side ([[fig-s3a-tensor]] and [[fig-s3b-tl]])</caption>
+<tr><th>Row</th><th>3a (FP32)</th><th>3b (TF32)</th><th>Meaning</th></tr>
+<tr><td>Compute in Flight, SMs Active</td><td>Solid</td><td>Solid</td><td>The GPU is fully busy in both; the gain cannot come from filling gaps</td></tr>
+<tr><td>SM Instructions</td><td>Blue only</td><td>Blue and green</td><td>Green = Tensor Core MMA instructions</td></tr>
+<tr><td>SM Issue</td><td>Tall, dense</td><td>Visibly lower</td><td>One MMA instruction replaces many FMAs</td></tr>
+<tr><td>Tensor Active</td><td>Flat at 0</td><td>Dense green with white gaps</td><td>Tensor kernels are 37 % of GPU time; the white gaps are the memory-bound half</td></tr>
+<tr><td>Width of two steps</td><td>~1.2 s</td><td>~1.0 s</td><td>The 1.21&times; is visible as compression of the same pattern</td></tr>
+<tr><td>Kernel launches per step</td><td>715 at ~488 &micro;s CPU each</td><td>579, longest queue wait 692 ms</td><td>The CPU still runs far ahead; not launch-bound</td></tr>
+</table>
+<p class="small muted">Data-quality note: the <code>kernels_top10.png</code> saved in the 3b capture folder was exported from the 3a report (its CLI line reads <code>stage3a_nosync/.../stage_3a.sqlite</code>), so it is not used here. The 3b kernel shares quoted come from the capture's own <code>nsys_cuda_gpu_kern_sum.csv</code>: <code>CUDAFunctor_add</code> 8.9 %, threshold <code>BinaryFunctor</code> 7.8 %, then the TF32 CUTLASS GEMMs.</p>
+<h3 id="sec-s3b-ncu">Nsight Compute: the TF32 Tensor Core kernels</h3>
+<figure id="fig-s3b-ncu">
+<div class="pair"><img src="../../results/profiles/rtx4060-laptop_ultra9-185h/stage3b_tf32/resnet50/ncu/20261117-2209/256x64_16x4_nt/Roofline%20Tensor%20Core.png"><img src="../../results/profiles/rtx4060-laptop_ultra9-185h/stage3b_tf32/resnet50/ncu/20261118-1736/xmma_wgrad_implicit_gemm/Compute%20Workload%20Analysis%20-%20Elapsed%20cycle.png"></div>
+<figcaption>Left: 3b CUTLASS <code>s1688gemm_256x64_16x4_nt</code>, Tensor Core roofline. The dots sit on the flat roof, and the only non-zero row of the peak table is <code>Src:tf32 Dst:fp32</code>: 5,475 of 6,144 operations per cycle, <b>89.1 % of the TF32 peak</b>, at 8.3 % occupancy. Right: 3b <code>xmma_wgrad_implicit_gemm</code> Pipe Utilization. Tensor (All) 37.9 % is the busiest pipe, ALU ~8 % and FMA ~5 %: the work moved from the FP32 unit to the Tensor unit.</figcaption>
+</figure>
+<table id="tab-s3b-ncu">
+<caption>3b Nsight Compute: Tensor Core and memory-bound kernels (captures 20261117-2209 and 20261118-1736)</caption>
+<tr><th>Kernel</th><th class="n">SM %</th><th class="n">Mem %</th><th class="n">Tensor %</th><th class="n">FMA %</th><th class="n">Occupancy</th><th>Bound</th></tr>
+<tr><td><code>s1688gemm_256x64_16x4_nt</code></td><td class="n">44.6</td><td class="n">31.3</td><td class="n">44.6</td><td class="n">3.3</td><td class="n">8.3 %</td><td>Tensor math: 89 % of TF32 peak</td></tr>
+<tr><td><code>s1688gemm_256x64_16x4_nn</code></td><td class="n">22.7</td><td class="n">83.7</td><td class="n">22.7</td><td class="n">3.1</td><td class="n">8.3 %</td><td>DRAM: 45 % of TF32 peak (~21 OP/byte)</td></tr>
+<tr><td><code>xmma_wgrad_implicit_gemm</code> (TF32)</td><td class="n">37.9</td><td class="n">21.9</td><td class="n">37.9</td><td class="n">4.7</td><td class="n">8.3 %</td><td>75.8 % of TF32 peak</td></tr>
+<tr><td><code>xmma_fprop_implicit_gemm</code> (TF32)</td><td class="n">47.0</td><td class="n">30.5</td><td class="n">47.0</td><td class="n">0.6</td><td class="n">16.2 %</td><td>94.0 % of TF32 peak</td></tr>
+<tr><td><code>CUDAFunctor_add</code> (residual add)</td><td class="n">6.0</td><td class="n">91.8</td><td class="n">0</td><td class="n">1.0</td><td class="n">83.9 %</td><td>DRAM-bound</td></tr>
+<tr><td><code>threshold_kernel_impl</code> (ReLU bwd)</td><td class="n">8.6</td><td class="n">95.6</td><td class="n">0</td><td class="n">1.0</td><td class="n">82.9 %</td><td>DRAM-bound</td></tr>
+<tr><td><code>nchwToNhwcKernel</code> (new)</td><td class="n">21.8</td><td class="n">91.7</td><td class="n">0</td><td class="n">7.6</td><td class="n">95.0 %</td><td>DRAM-bound layout conversion</td></tr>
+</table>
+<p>Low occupancy is by design for large-tile GEMMs. ncu's "Est. Speedup 55 %" for the <code>_nt</code> kernel is an upper bound; at 89 % of peak at most ~11 % is left. The same CUTLASS GEMM in the <code>_nn</code> variant reads its operands in the layout the tile loader likes least (~21 OP/byte against ~265 for <code>_nt</code>) and sits on the DRAM slope. Only fewer bytes (3c) or a different layout (4a) can move it up.</p>
+<div class="card take"><b class="k">Takeaway</b>TF32 moved the convolutions to the Tensor Cores, which now run close to their roof (76&ndash;94 % of the TF32 peak), for a 1.21&times; step. Accuracy matched 2b (75.33 %). The step is now <b>half compute, half memory</b>: element-wise kernels and BatchNorm (185 ms) stream FP32 activations at 83&ndash;96 % of DRAM bandwidth, and 22 ms of new transposes appeared.</div>
+<div class="card next"><b class="k">Next step &rarr; Stage 3c</b>BF16 autocast attacks both halves at once. It doubles the Tensor Core peak (23.9 vs 11.5 TFLOPS) for the compute half, and it halves the bytes of every activation for the memory-bound half. Forecast from the profile: GPU step ~260&ndash;310 ms, about 1.3&ndash;1.6&times;; ideal 2.0&times;.</div>
+
+<!-- ============================== 3c ============================== -->
+<h2 id="sec-s3c">Stage 3c: BF16 autocast</h2>
+<div class="card">
+<table>
+<tr><td>Focus area</td><td><span class="badge b-prec">precision</span> Number format of both the math and the activations in forward and backward (boxes 5&ndash;6).</td></tr>
+<tr><td>Change</td><td><code>[compute] precision = "bf16"</code>: the forward pass runs under <code>torch.autocast("cuda", dtype=torch.bfloat16)</code>. Convolutions and GEMMs take BF16 inputs with FP32 accumulation; activations are stored in BF16 (2 bytes instead of 4). Weights and the optimizer stay FP32 (master weights). No loss scaling is needed because BF16 keeps FP32's exponent range.</td></tr>
+<tr><td>Result</td><td><b>274.9 img/s, step &times;1.75</b> (measurable; CVs 0.2 / 0.4 %), 4.31&times; over baseline. <b>The largest single step of the ladder.</b></td></tr>
+</table>
+</div>
+<h3 id="sec-s3c-time">Timing result and side effects</h3>
+<table id="tab-s3c">
+<caption>Stage 3c vs 3b</caption>
+<tr><th>Metric</th><th class="n">3b</th><th class="n">3c</th><th>Change</th></tr>
+<tr><td>Throughput</td><td class="n">157.0 img/s</td><td class="n">274.9 img/s</td><td>&times;1.75 (274.1&ndash;275.3)</td></tr>
+<tr><td>Forward / backward / optimizer</td><td class="n">142.0 / 259.8 / 5.8 ms</td><td class="n">87.0 / 139.9 / 5.8 ms</td><td>&times;1.63 / &times;1.86 / unchanged</td></tr>
+<tr><td>Achieved FLOP rate</td><td class="n">3.82 TFLOPS (33 % TF32)</td><td class="n">6.67 TFLOPS (28 % BF16)</td><td>share falls: arithmetic got 2&times; faster, memory passes less</td></tr>
+<tr><td>Peak VRAM reserved</td><td class="n">6,637 MiB</td><td class="n">3,545 MiB</td><td>&minus;47 % (BF16 activations)</td></tr>
+<tr><td>Kernels per step</td><td class="n">711</td><td class="n">955</td><td>+244: BatchNorm, transposes, autocast casts</td></tr>
+<tr><td>Clock / power / max temp</td><td class="n">1740 MHz / 49.9 W / 73.4 &deg;C</td><td class="n">1740 MHz / 49.8 W / 73.8 &deg;C</td><td>identical: the gain is per-cycle work</td></tr>
+<tr><td>Accuracy / 5-epoch time</td><td class="n">75.33 % / 41 min</td><td class="n">75.11 % / 23 min</td><td>&minus;0.22 pp (one seed); training 1.8&times; faster</td></tr>
+</table>
+<h3 id="sec-s3c-where">Where the 178 ms went</h3>
+<table id="tab-s3c-where">
+<caption>GPU kernel time per step by kernel type, 3b vs 3c (nsys); suite GPU step 406.3 &rarr; 232.7 ms (1.75&times;)</caption>
+<tr><th>GPU ms per step</th><th class="n">3b</th><th class="n">3c</th><th class="n">Ratio</th><th>Reading</th></tr>
+<tr><td>Conv/GEMM on Tensor Cores + CUDA cores</td><td class="n">201.0</td><td class="n">100.9</td><td class="n">1.99&times;</td><td>Exactly the 2&times; of the BF16 peak; the FP32 residue also moved onto BF16 Tensor Cores</td></tr>
+<tr><td>Elementwise (ReLU, add, pool, casts)</td><td class="n">99.5</td><td class="n">51.5</td><td class="n">1.93&times;</td><td>Half the bytes; +1.7 ms of new autocast weight casts</td></tr>
+<tr><td>BatchNorm forward + backward</td><td class="n">85.5</td><td class="n">54.1</td><td class="n">1.58&times;</td><td>Different kernels: cuDNN FP32 &rarr; ATen mixed-precision, instruction-bound</td></tr>
+<tr><td>Layout transposes NCHW&harr;NHWC</td><td class="n">22.1</td><td class="n">24.6</td><td class="n">0.90&times;</td><td>Each ~2&times; faster per element, but 219 per step instead of 129</td></tr>
+<tr><td>Optimizer + other</td><td class="n">6.9</td><td class="n">6.2</td><td class="n">1.1&times;</td><td>FP32 master weights: same bytes</td></tr>
+<tr><td><b>Total</b></td><td class="n"><b>415.2</b></td><td class="n"><b>237.3</b></td><td class="n"><b>1.75&times;</b></td><td>Profile and suite agree exactly</td></tr>
+</table>
+<table id="tab-s3c-why">
+<caption>Why 1.75&times; and not 2&times;: what each part of the 3c step would cost at an ideal 2&times;</caption>
+<tr><th>Part of the 3c step</th><th class="n">At 2&times; (ms)</th><th class="n">Measured</th><th class="n">Excess</th><th>Why it did not halve</th></tr>
+<tr><td>Convolutions / GEMMs</td><td class="n">100.5</td><td class="n">100.9</td><td class="n">+0.4</td><td>It did halve</td></tr>
+<tr><td>Elementwise (incl. new casts)</td><td class="n">49.8</td><td class="n">51.5</td><td class="n">+1.7</td><td>Halved; +1.7 ms of autocast weight casts</td></tr>
+<tr><td>BatchNorm</td><td class="n">42.8</td><td class="n">54.1</td><td class="n">+11.3</td><td>New ATen kernels, ALU-bound (address arithmetic), not DRAM-bound</td></tr>
+<tr><td>Transposes</td><td class="n">11.1</td><td class="n">24.6</td><td class="n">+13.5</td><td>1.7&times; more transpose launches</td></tr>
+<tr><td>Optimizer + other</td><td class="n">3.5</td><td class="n">6.2</td><td class="n">+2.7</td><td>FP32 master weights, unchanged bytes</td></tr>
+<tr><td><b>Total</b></td><td class="n"><b>207.6</b></td><td class="n"><b>237.3</b></td><td class="n"><b>+29.7</b></td><td>2.0&times; ideal vs 1.75&times; measured</td></tr>
+</table>
+<p>The forecast (1.3&ndash;1.6&times;) was too cautious in three ways. Element-wise kernels lost the full half, because they are pure DRAM streams at 92&ndash;96 % of bandwidth. Convolutions got the full 2&times;, because they sit near the roof. The 46 ms FP32 residue moved onto the Tensor Cores. It was too optimistic about transposes, which grew. Every BF16 Tensor Core convolution reads and writes NHWC (<code>..._nhwckrsc_nhwc_...</code> in the names), so with PyTorch's NCHW tensors cuDNN converts before and after nearly every convolution.</p>
+<h3 id="sec-s3c-prof">Profile evidence: the same pattern at half the scale</h3>
+<figure id="fig-s3c-tl">
+<img src="../../results/profiles/rtx4060-laptop_ultra9-185h/stage3c_bf16/resnet50/nsys/20261118-1446/timeline_2steps.png">
+<figcaption>Stage 3c, Nsight Systems, about two steps across ~0.5 s (capture 20261118-1446; the same two steps of 3b span ~1.0 s). GPU Active, Compute in Flight and SMs Active are solid, and Tensor Active shows the same green pattern as 3b, compressed. CPU steps are 237.9 / 238.1 ms. Projected <code>fwd</code> 85&ndash;89 ms matches the suite's 87.0 ms.</figcaption>
+</figure>
+<figure id="fig-s3c-k">
+<img src="../../results/profiles/rtx4060-laptop_ultra9-185h/stage3c_bf16/resnet50/nsys/20261118-1446/kernels_top10.png">
+<figcaption>Stage 3c, CUDA GPU Kernel Summary, top 10. BatchNorm backward (<code>batch_norm_backward_kernel&lt;BFloat16&gt;</code>) now leads with 12.8 %, followed by <code>nchwToNhwcKernel</code> 7.8 % (3,080 instances = 154 per step), the BF16 residual add 7.7 % and ReLU backward 6.7 %. The first Tensor Core kernel (<code>xmma_wgrad...bf16</code>) is 8th at 3.5 %.</figcaption>
+</figure>
+<table id="tab-s3c-ss">
+<caption>Reading the 3b and 3c screenshots side by side ([[fig-s3b-tl]] vs [[fig-s3c-tl]], and the kernel summaries)</caption>
+<tr><th>What to look at</th><th>3b</th><th>3c</th><th>Reading</th></tr>
+<tr><td>Width of two steps on the ruler</td><td>~1.0 s</td><td>~0.5 s</td><td>The same shape at half the scale: the 1.75&times; at a glance</td></tr>
+<tr><td>CPU <code>step</code> / projected <code>fwd</code></td><td>410 ms / 142&ndash;147 ms</td><td>238 ms / 85&ndash;89 ms</td><td>Matches the suite's forward 142.0 &rarr; 87.0 ms</td></tr>
+<tr><td>Tensor Active</td><td>Dense green with white gaps</td><td>Same pattern, compressed; white share about the same</td><td>Both halves of the step shrank together</td></tr>
+<tr><td>Top of the kernel summary</td><td>Element-wise (<code>CUDAFunctor_add</code> 8.9 %) and TF32 GEMMs</td><td>BatchNorm backward 12.8 %, transposes 7.8 %, add 7.7 %</td><td>The hot spot moved from math to data movement and layout</td></tr>
+<tr><td>Tensor Core kernels in the top 10</td><td>Several CUTLASS TF32 GEMMs near the top</td><td>Spread over ~30 small BF16 kernels, none above 3.5 %</td><td><code>s16816</code> / <code>tensor16x8x16</code>: 2&times; the work per instruction of TF32's 16&times;8&times;8</td></tr>
+<tr><td>GPU busy / launches per step</td><td>99.4 % / 579</td><td>98.7 % / 822</td><td>First small sign of a new limit: more, shorter kernels</td></tr>
+</table>
+<h3 id="sec-s3c-ncu">Nsight Compute: the same layers in TF32 and BF16</h3>
+<table id="tab-s3c-ncu">
+<caption>Same-layer kernel pairs, 3b (TF32) vs 3c (BF16), clocks locked at 1.62 GHz</caption>
+<tr><th>Kernel pair</th><th>Same layer?</th><th class="n">3b &micro;s</th><th class="n">3c &micro;s</th><th class="n">Speedup</th><th class="n">% of peak 3b &rarr; 3c</th></tr>
+<tr><td>wgrad conv, <code>xmma_wgrad_implicit_gemm</code></td><td>Yes: 6.577 G Tensor ops in both</td><td class="n">871</td><td class="n">362</td><td class="n">2.41&times;</td><td class="n">75.8 % TF32 &rarr; 91.2 % BF16</td></tr>
+<tr><td>fprop conv, <code>xmma_fprop_implicit_gemm</code></td><td>Yes: 14.798 G Tensor ops</td><td class="n">1,580</td><td class="n">839</td><td class="n">1.89&times;</td><td class="n">94.0 % &rarr; 88.7 %</td></tr>
+<tr><td>Residual add, <code>CUDAFunctor_add</code></td><td>Yes: grid 50,176, 1.20 M instructions</td><td class="n">2,910</td><td class="n">1,240</td><td class="n">2.35&times; (~2.05&times; clock-adj.)</td><td class="n">DRAM-bound both (92 %)</td></tr>
+<tr><td>ReLU backward, <code>threshold_kernel_impl</code></td><td>Yes: grid 6,272</td><td class="n">257</td><td class="n">113</td><td class="n">2.27&times;</td><td class="n">DRAM-bound both (96 %)</td></tr>
+<tr><td>BatchNorm backward</td><td>No: cuDNN &rarr; ATen kernel</td><td class="n">305</td><td class="n">268</td><td class="n">&ndash;</td><td class="n">DRAM-bound &rarr; ALU-bound</td></tr>
+</table>
+<figure id="fig-s3c-roof">
+<img src="../../results/profiles/rtx4060-laptop_ultra9-185h/stage3c_bf16/resnet50/nsys/20261118-1446/xmma_wgrad_implicit_gemm/Roofline%20Tensor%20Core.png">
+<figcaption>3c BF16 <code>xmma_wgrad_implicit_gemm</code> (capture 20261118-1740, screenshots stored with the nsys capture), Tensor Core roofline. All three dots (L1, L2, DRAM) sit on the flat roof, and the only non-zero row of the peak table is <code>Src:bf16 Dst:fp32</code>: 11,208 of 12,288 operations per cycle, <b>91.2 % of the BF16 peak</b>, in 362 &micro;s (3b TF32, same layer and same 6.58 G operations: 871 &micro;s, 75.8 %). It is more than 2&times; faster because BF16 halves the bytes per tile: cuDNN picks a 64&times;64 tile with 256 blocks (10.7 waves on 24 SMs) instead of 64 blocks (2.7 waves), so the tail effect shrinks.</figcaption>
+</figure>
+<figure id="fig-s3c-mem">
+<div class="pair"><img src="../../results/profiles/rtx4060-laptop_ultra9-185h/stage3b_tf32/resnet50/ncu/20261118-1736/CUDAFunctor_add/Memory%20Workload%20Analysis.png"><img src="../../results/profiles/rtx4060-laptop_ultra9-185h/stage3c_bf16/resnet50/nsys/20261118-1446/CUDAFunctor_add/Memory%20Workload%20Analysis.png"></div>
+<figcaption>The same residual add (grid 50,176), Memory Workload Analysis, 3b FP32 (left) vs 3c BF16 (right). Instructions (1.20 M) and requests (802.82 K loads / 401.41 K stores) are identical, while L1&rarr;L2 traffic (411 &rarr; 206 MB) and DRAM reads (411 &rarr; 206 MB) are <b>exactly half</b>. Both run at the DRAM limit (Max Bandwidth 91.8 / 92.0 %), so time follows bytes: 2.91 &rarr; 1.24 ms. This is the cleanest proof of "half the bytes".</figcaption>
+</figure>
+<figure id="fig-s3c-bn" class="half">
+<img src="../../results/profiles/rtx4060-laptop_ultra9-185h/stage3c_bf16/resnet50/nsys/20261118-1446/batch_norm_backward_kernel/Compute%20Workload%20Analysis%20-%20Elapsed%20cycle.png">
+<figcaption>3c <code>batch_norm_backward_kernel&lt;BFloat16, float, float, int&gt;</code>, Pipe Utilization. The busiest pipe is ALU (integer and logic) at 70.4 %, FMA ~17 %, Tensor 0, while DRAM is only 42 %. The generic strided accessor computes every element's address with integer arithmetic. BF16 halved the data per element but not the address arithmetic, so the integer pipe, not DRAM, now sets the speed.</figcaption>
+</figure>
+<div class="card take"><b class="k">Takeaway</b>BF16 delivered the largest gain of the ladder (1.75&times;) by halving both halves of the step. Convolutions reached the full 2&times; at 77&ndash;91 % of the BF16 peak, and memory-bound kernels moved exactly half the bytes. Accuracy stayed within 0.22 pp, VRAM fell 47 % and 5-epoch training took 23 instead of 41 minutes. <b>Precision is now exhausted</b>: the two families that did not halve, BatchNorm (instruction-bound) and the 219 layout transposes per step, are limited by the NCHW layout, not by the number format.</div>
+<div class="card next"><b class="k">Next step &rarr; Stage 4a</b>Store weights and activations channels-last (NHWC), the layout every BF16 Tensor Core convolution reads and writes. Expected: the 24.6 ms of transposes disappear and BatchNorm switches to channels-last kernels. Forecast: GPU step ~205&ndash;215 ms, 1.10&ndash;1.15&times;.</div>
+
+<!-- ============================== 4a ============================== -->
+<h2 id="sec-s4a">Stage 4a: channels_last memory layout</h2>
+<div class="card">
+<table>
+<tr><td>Focus area</td><td><span class="badge b-layout">memory layout</span> Tensor layout in forward and backward (boxes 5&ndash;6).</td></tr>
+<tr><td>Change</td><td><code>[compute] channels_last = true</code>: the weights are converted once to <code>torch.channels_last</code>, and each batch is made channels-last on the GPU right after the uint8 &rarr; BF16 normalisation. PyTorch propagates the layout, so every activation and gradient stays NHWC.</td></tr>
+<tr><td>Result</td><td><b>328.4 img/s, step &times;1.19</b> (measurable; CV 0.9 %), 5.15&times; over baseline; 7.98 TFLOPS (33 % of BF16).</td></tr>
+</table>
+</div>
+<h3 id="sec-s4a-where">Where the 39.7 ms went</h3>
+<table id="tab-s4a">
+<caption>GPU kernel time per step by family, 3c vs 4a (nsys); suite GPU step 232.7 &rarr; 194.8 ms</caption>
+<tr><th>GPU ms per step</th><th class="n">3c</th><th class="n">4a</th><th class="n">Change</th><th class="n">Launches/step</th><th>Reading</th></tr>
+<tr><td>Layout transposes NCHW&harr;NHWC</td><td class="n">24.6</td><td class="n">0.0</td><td class="n">&minus;24.6</td><td class="n">219 &rarr; 0</td><td>Gone, as predicted</td></tr>
+<tr><td>Weight-gradient convolutions</td><td class="n">24.5</td><td class="n">17.1</td><td class="n">&minus;7.4</td><td class="n">60 &rarr; 24</td><td>NHWC filters: the <code>reduce_wgrad_nchw_helper</code> kernels are gone</td></tr>
+<tr><td>GEMMs (1&times;1 convolutions)</td><td class="n">40.0</td><td class="n">34.2</td><td class="n">&minus;5.8</td><td class="n">75 &rarr; 89</td><td>In NHWC a 1&times;1 conv is a plain matrix multiply</td></tr>
+<tr><td>Forward convolutions (incl. conv1)</td><td class="n">20.5</td><td class="n">19.6</td><td class="n">&minus;0.9</td><td class="n">25 &rarr; 24</td><td>conv1 changed to an NHWC kernel</td></tr>
+<tr><td>Data-gradient convolutions + split-K</td><td class="n">15.9</td><td class="n">17.8</td><td class="n">+1.9</td><td class="n">29 &rarr; 47</td><td>Different autotuned algorithms</td></tr>
+<tr><td>BatchNorm forward</td><td class="n">23.6</td><td class="n">20.9</td><td class="n">&minus;2.7</td><td class="n">106 &rarr; 106</td><td>Channels-last kernels: 1.13&times;</td></tr>
+<tr><td>BatchNorm backward</td><td class="n">30.4</td><td class="n">30.3</td><td class="n">0.0</td><td class="n">53 &rarr; 106</td><td>One generic kernel became two channels-last kernels, same time</td></tr>
+<tr><td>Elementwise</td><td class="n">51.5</td><td class="n">51.3</td><td class="n">&minus;0.2</td><td class="n">330 &rarr; 440</td><td>Layout-blind; +106 tiny counter fills for BN</td></tr>
+<tr><td>Optimizer + other</td><td class="n">6.2</td><td class="n">6.3</td><td class="n">+0.1</td><td class="n">5 &rarr; 5</td><td>Untouched</td></tr>
+<tr><td><b>Total</b></td><td class="n"><b>237.3</b></td><td class="n"><b>197.6</b></td><td class="n"><b>&minus;39.7</b></td><td class="n"><b>955 &rarr; 894</b></td><td>1.20&times; kernel time; suite 1.19&times;</td></tr>
+</table>
+<p><b>Forecast vs measurement.</b> The transposes went exactly as forecast, and BatchNorm gave less than hoped (&minus;2.7 ms, forward only). The difference is the convolutions: &minus;12.1 ms that the forecast did not include, because NHWC filters also remove the weight-gradient reduction helpers and widen cuDNN's choice of NHWC-native CUTLASS kernels. Amdahl from the phases: <i>p</i> = 0.973 (forward + backward), <i>s</i> = 1.20&times;, predicted 1.193&times;, measured 1.195&times;.</p>
+<h3 id="sec-s4a-prof">Profile evidence: the transposes are gone</h3>
+<figure id="fig-s4a-k">
+<img src="../../results/profiles/rtx4060-laptop_ultra9-185h/stage4a_channels_last/resnet50/nsys/20261119-0005/kernels.png">
+<figcaption>Stage 4a, CUDA GPU Kernel Summary, sorted by time, ~35 rows (capture 20261119-0005). No <code>nchwToNhwc</code> or <code>nhwcToNchw</code> row appears anywhere. BatchNorm now runs as four <code>..._channels_last_kernel</code> variants (backward_elemt 8.4 %, backward_reduce 7.0 %, collect_statistics 5.4 %, transform_input 5.2 %), and convolutions use NHWC-native CUTLASS kernels (<code>s16816dgrad_optimized...nhwc</code>, <code>s16816fprop_analytic...nhwc</code>).</figcaption>
+</figure>
+<figure id="fig-s4a-rows">
+<img src="../../results/profiles/rtx4060-laptop_ultra9-185h/stage4a_channels_last/resnet50/nsys/20261119-0005/top_kernels.png">
+<figcaption>Stage 4a, CUDA HW Kernels rows grouped by kernel name over ~1.7 steps (top) and the same summary (bottom). The 21.9 % <code>vectorized_elementwise</code> group (residual add, ReLU forward and backward) and the BatchNorm rows are filled with narrow ticks across the whole step. The <code>multi_tensor_apply</code> row (the optimizer, 3.2 %) shows one block per step at the step boundary.</figcaption>
+</figure>
+<table id="tab-s4a-ss">
+<caption>Reading the 3c ([[fig-s3c-k]]) and 4a ([[fig-s4a-k]]) kernel summaries side by side</caption>
+<tr><th>What to look at</th><th>3c</th><th>4a</th><th>Reading</th></tr>
+<tr><td><code>nchwToNhwc</code> / <code>nhwcToNchw</code></td><td>Rank 2: 7.8 %, 154 per step (+65 <code>nhwcToNchw</code>)</td><td>None in the full summary (0 instances)</td><td>The layout conversions are gone</td></tr>
+<tr><td>Rank 1</td><td><code>batch_norm_backward_kernel</code> 12.8 %, 53/step, avg 573 &micro;s</td><td><code>CUDAFunctor_add&lt;BFloat16&gt;</code> 9.2 %, 32/step, avg 565 &micro;s</td><td>The add did not change; it is top only because BN backward was split in two</td></tr>
+<tr><td>BatchNorm rows</td><td>3 generic kernels (strided accessor)</td><td>4 <code>channels_last</code> kernels, 1,060 instances each</td><td>Forward 446 &rarr; 395 &micro;s per layer (1.13&times;); backward 573 &rarr; 572 &micro;s per layer</td></tr>
+<tr><td>BN backward_elemt: median vs average</td><td>&ndash;</td><td>Med 94 &micro;s, Avg 312 &micro;s, Max 1.54 ms</td><td>Most BN time is in a few large early layers (64&times;256&times;56&times;56): where fusion pays most</td></tr>
+<tr><td>ReLU backward / forward</td><td>6.7 % (323 &micro;s) / 3.7 % (177 &micro;s)</td><td>7.7 % (318 &micro;s) / 4.2 % (168 &micro;s)</td><td>Element-wise kernels are layout-blind: same time</td></tr>
+<tr><td>conv1</td><td><code>implicit_convolve_sgemm&lt;bf16&gt;</code> 4.60 ms</td><td><code>convolve_common_engine_float_NHWC</code> 4.36 ms</td><td>The 3-channel first layer still cannot use Tensor Cores</td></tr>
+<tr><td>Top 7 rows together</td><td>48.6 % of GPU time</td><td>47.1 % of GPU time</td><td>At both stages all seven are BatchNorm or element-wise: the next target</td></tr>
+</table>
+<figure id="fig-batch">
+<img src="../../results/figures/rtx4060-laptop_ultra9-185h/stages_resnet50_stage4c_fused_opt/17_batch_scaling.png" class="noborder">
+<figcaption>Latency and throughput against batch size with BF16 + channels_last compute (<code>max_batch.csv</code>: one GPU-resident batch, a scaling shape rather than a suite speed). Throughput rises from 246 img/s at batch 8 to 336 at batch 32, then stays flat (330 at 64, 329 at 128, 324 at 160): latency grows linearly with batch. The GPU is saturated at the ladder's fixed batch of 64, so the VRAM headroom freed by BF16 would not buy speed.</figcaption>
+</figure>
+<div class="card take"><b class="k">Takeaway</b>channels_last removed all 219 transposes per step and, unexpectedly, 12 ms of convolution time, for 1.19&times; (Amdahl predicted 1.193&times;). What is left is BatchNorm (51.3 ms) and element-wise kernels (51.3 ms): <b>52 % of GPU time in 699 separate memory passes</b>, each already at DRAM speed. A layout change cannot reduce them; fewer passes can. GPU compute is now 99.7 % of the step and the batch-size curve is flat, so nothing outside the GPU kernels is left to remove.</div>
+<div class="card next"><b class="k">Next step &rarr; Stage 4b</b>Compile the model with <code>torch.compile</code> (Inductor, default mode) so BatchNorm, ReLU, the residual add and the casts are fused into generated Triton kernels that read and write each activation once per fused group. Forecast: <i>p</i> = 0.52; 1.15&ndash;1.3&times; (GPU step ~150&ndash;170 ms).</div>
+
+<!-- ============================== 4b ============================== -->
+<h2 id="sec-s4b">Stage 4b: torch.compile (kernel fusion)</h2>
+<div class="card">
+<table>
+<tr><td>Focus area</td><td><span class="badge b-fusion">kernel fusion</span> The memory-bound passes between convolutions in forward and backward (boxes 5&ndash;6).</td></tr>
+<tr><td>Change</td><td><code>[compute] compile = "default"</code>: <code>torch.compile(model)</code>. TorchDynamo captures the forward as one graph, AOTAutograd derives the backward, and Inductor generates Triton kernels for everything that is not a convolution or GEMM. The loss and the optimizer stay eager.</td></tr>
+<tr><td>Result</td><td><b>352.4 img/s, step &times;1.07</b> (measurable; CV 1.0 %), 5.52&times; over baseline; one graph, 0 recompiles in any timed window; first step 0.27 &rarr; 3.9 s (warm Inductor cache), excluded from the timed window.</td></tr>
+</table>
+</div>
+<h3 id="sec-s4b-where">Where the 13.8 ms went</h3>
+<table id="tab-s4b">
+<caption>GPU kernel time per step by type, 4a vs 4b (nsys); suite GPU step 194.8 &rarr; 181.7 ms</caption>
+<tr><th>GPU ms per step</th><th class="n">4a</th><th class="n">4b</th><th class="n">Change</th><th class="n">Launches/step</th><th>Reading</th></tr>
+<tr><td>BatchNorm, ATen channels-last kernels</td><td class="n">51.3</td><td class="n">0.0</td><td class="n">&minus;51.3</td><td class="n">265 &rarr; 0</td><td>All four kernel types gone</td></tr>
+<tr><td>Elementwise, ATen</td><td class="n">50.7</td><td class="n">3.1</td><td class="n">&minus;47.6</td><td class="n">434 &rarr; 191</td><td>Add, ReLU fwd/bwd, max-pool gone; casts + counters left</td></tr>
+<tr><td>Triton fused BN + ReLU + add + pool</td><td class="n">0.0</td><td class="n">81.2</td><td class="n">+81.2</td><td class="n">0 &rarr; 359</td><td>143 generated kernels: reductions 34.2 ms, pointwise 47.0 ms</td></tr>
+<tr><td>Conv/GEMM on Tensor Cores</td><td class="n">84.3</td><td class="n">88.2</td><td class="n">+4.0</td><td class="n">164 &rarr; 172</td><td>Re-autotuned for the compiled graph: slower</td></tr>
+<tr><td>conv1 on CUDA cores</td><td class="n">5.1</td><td class="n">5.3</td><td class="n">+0.2</td><td class="n">22</td><td>Same NHWC kernel</td></tr>
+<tr><td>Optimizer + other</td><td class="n">6.3</td><td class="n">6.1</td><td class="n">&minus;0.2</td><td class="n">9</td><td>Untouched: 5 <code>multi_tensor_apply</code> launches</td></tr>
+<tr><td><b>Total</b></td><td class="n"><b>197.6</b></td><td class="n"><b>183.8</b></td><td class="n"><b>&minus;13.8</b></td><td class="n"><b>894 &rarr; 753</b></td><td>1.075&times; kernel time; suite 1.073&times;</td></tr>
+</table>
+<p><b>Why the memory-bound half did not halve.</b> The kernel names say what Inductor fused: <code>triton_poi_fused__native_batch_norm_legit_functional_add_relu</code> (BN apply + residual add + ReLU), <code>triton_poi_fused_add_threshold_backward</code> (ReLU backward + gradient add), <code>triton_poi_fused_add_max_pool2d_with_indices</code>, and many <code>triton_red_...</code> BatchNorm statistics reductions. In training, BatchNorm needs the mean and variance of the whole activation before it can normalise it. Its forward is therefore at least two passes (reduce, then apply), and so is its backward. Fusion can fold ReLU, the add and the casts into those passes, but it cannot merge the reduction with the apply. The removable passes at 4a were the separate add (18.1 ms), ReLU backward (15.3 ms) and ReLU forward (8.3 ms), 41.7 ms in all. The measured saving is 17.8 ms, about 43 % of that.</p>
+<p><b>Why backward got longer.</b> Forward &minus;18.6 ms, backward +5.3 ms. AOTAutograd's default partitioner saves fewer activations and recomputes cheap pointwise results (BN apply, ReLU) inside the backward kernels, moving work from forward to backward. Separately, cuDNN re-autotunes the convolutions for the compiled graph's tensors and picks differently for some layers (+4.2 ms). Both 4b captures (20261119-1146 and 20261119-1534) show the same split within 0.6 ms per class, so this is reproducible, not one unlucky autotune.</p>
+<h3 id="sec-s4b-prof">Profile evidence: Triton kernels replace the eager passes</h3>
+<figure id="fig-s4b-k">
+<img src="../../results/profiles/rtx4060-laptop_ultra9-185h/stage4b_compile/resnet50/nsys/20261119-1534/kernels.png">
+<figcaption>Stage 4b (capture 20261119-1534): Kernels rows grouped by name over several steps (top) and the CUDA GPU Kernel Summary (bottom). No BatchNorm or element-wise ATen row is left. The top of the list is Tensor Core work (<code>ampere_bf16_s1688gemm</code> 4.2 %, <code>xmma_fprop</code> 3.9 %, <code>xmma_wgrad</code> 3.8 %), and the first Triton row is <code>triton_red_fused__native_batch_norm_legit_functional</code> at 2.3 %. "171 kernel groups hidden": the memory-bound work is spread over many shape-specialised kernels. The two tall blocks in the <code>multi_tensor_apply</code> row are the optimizer at two step boundaries.</figcaption>
+</figure>
+<table id="tab-s4b-ss">
+<caption>Reading the 4a ([[fig-s4a-rows]]) and 4b ([[fig-s4b-k]]) screenshots side by side</caption>
+<tr><th>What to look at</th><th>4a</th><th>4b</th><th>Reading</th></tr>
+<tr><td>Top kernel group</td><td>21.9 % <code>vectorized_elementwise</code>, then four BatchNorm rows (8.4, 7.0, 5.4, 5.2 %)</td><td>6.5 % <code>Kernel</code> (CUTLASS convs), then GEMM and conv rows; one Triton row (2.3 %)</td><td>Five generic kernels held 48 % of GPU time at 4a; now the top is Tensor Core work</td></tr>
+<tr><td>"kernel groups hidden"</td><td>30</td><td>171</td><td>143 new Triton kernel names, none above 2.3 % (4.3 ms per step)</td></tr>
+<tr><td>Instances of memory-bound kernels</td><td>1,060 per BN kernel (53/step), 640 for the add</td><td>20 or 40 per <code>triton_*</code> row (1&ndash;2 per step)</td><td>A Triton kernel is generated for one layer's shape; an ATen kernel serves every layer</td></tr>
+<tr><td>Rank 1 of the summary</td><td><code>CUDAFunctor_add</code> 9.2 %</td><td><code>ampere_bf16_s1688gemm..._nn</code> 4.2 %, avg 371 &micro;s</td><td>Same GEMM was 3.7 % at 4a (349 &micro;s): it rose to rank 1 because everything above it was fused away</td></tr>
+<tr><td><code>multi_tensor_apply</code> row</td><td>3.2 %, one block per step</td><td>3.3 %, the same block (5 launches/step, 6.1 ms)</td><td>The optimizer is not compiled; it is the visible target for 4c</td></tr>
+<tr><td>Kernels row texture</td><td>Dense ticks across the step</td><td>Long-tail row densest; named rows sparse</td><td>The GPU is as busy as before (98.8 &rarr; 98.6 %); it just runs fewer, fused kernels</td></tr>
+</table>
+<div class="card take"><b class="k">Takeaway</b><code>torch.compile</code> did what the 4a analysis asked. Every ATen BatchNorm and element-wise kernel is gone, replaced by 143 Triton kernels (102.0 &rarr; 84.3 ms; kernels per step 894 &rarr; 753). The gain, 1.07&times;, is <b>below the 1.15&ndash;1.3&times; forecast</b>, for two reasons. BatchNorm's statistics reduction cannot be fused with its apply, and the re-autotuned convolutions gave back 4.2 ms. Accuracy 74.82 % (one seed) and 5-epoch time 18 min. The optimizer is now the one separate cost compile did not touch.</div>
+<div class="card next"><b class="k">Next step &rarr; Stage 4c</b>Replace the eager foreach SGD (5 <code>multi_tensor_apply</code> launches, 6.1 ms per step) with <code>SGD(fused=True)</code>, one kernel that reads each parameter, gradient and momentum once. Forecast from bytes: 20 B/parameter &times; 25.6 M = 0.51 GB at ~230 GB/s &asymp; 2.2 ms. Amdahl: <i>p</i> = 0.032, <i>s</i> &asymp; 2.6 &rarr; 1.02&times; (limit 1.033&times;).</div>
+
+<!-- ============================== 4c ============================== -->
+<h2 id="sec-s4c">Stage 4c: fused SGD optimizer (final configuration)</h2>
+<div class="card">
+<table>
+<tr><td>Focus area</td><td><span class="badge b-fusion">kernel fusion</span> The optimizer step (box 7 in [[fig-pipeline]]).</td></tr>
+<tr><td>Change</td><td><code>[compute] fused_optimizer = true</code>: <code>torch.optim.SGD(..., momentum=0.9, nesterov=True, weight_decay=5e-5, fused=True)</code>. Same arithmetic; one launch instead of five foreach passes. <code>configs/resnet50/final.toml</code> is this configuration (same config hash).</td></tr>
+<tr><td>Result</td><td><b>358.0 img/s, step &times;1.016</b> (flagged "within noise" by the 2&times;CV rule; real by every other measure, see below), <b>5.61&times; over baseline</b>.</td></tr>
+</table>
+</div>
+<h3 id="sec-s4c-time">Timing result: a small gain that is real</h3>
+<table id="tab-s4c">
+<caption>Stage 4c vs 4b (stages suite)</caption>
+<tr><th>Metric</th><th class="n">4b</th><th class="n">4c</th><th>Change</th></tr>
+<tr><td>Throughput (min&ndash;max)</td><td class="n">352.4 (345.3&ndash;353.9)</td><td class="n">358.0 (356.9&ndash;358.8)</td><td>&times;1.016; ranges do not overlap</td></tr>
+<tr><td>Run-to-run CV</td><td class="n">1.0 % (one slow run r3)</td><td class="n">0.2 %</td><td>without 4b's r3 the step clears the noise rule</td></tr>
+<tr><td>Step p50 / GPU step p50</td><td class="n">178.8 / 181.7 ms</td><td class="n">175.0 / 178.8 ms</td><td>&minus;3.8 / &minus;2.9 ms</td></tr>
+<tr><td>Forward / backward / <b>optimizer</b></td><td class="n">55.2 / 120.6 / <b>5.78</b> ms</td><td class="n">55.4 / 121.2 / <b>2.11</b> ms</td><td>only the optimizer moved, in every one of the 5 runs</td></tr>
+<tr><td>Optimizer kernels (nsys)</td><td class="n">5 launches, 6.06 ms</td><td class="n">1 launch, 2.24 ms</td><td><code>FusedSgdMathFunctor</code>: 0.51 GB in 2.3 ms &asymp; 223 GB/s</td></tr>
+<tr><td>Clock / power</td><td class="n">1770 MHz / 49.7 W</td><td class="n">1770 MHz / 49.7 W</td><td>the gain is not clock</td></tr>
+<tr><td>Accuracy / 5-epoch time / energy</td><td class="n">74.82 % / 18 min / 0.141 J/img</td><td class="n">75.10 % / 18 min / 0.139 J/img</td><td>4.00&times; less GPU energy per image than baseline</td></tr>
+</table>
+<p>The noise rule is deliberately conservative. Three observations show that the step is real. (1) Every 4c run is faster than every 4b run. (2) 4c's own CV is 0.2 %, the tightest of the compute stages. (3) The only phase that moved is the one the change targets, by the forecast amount (&minus;3.67 ms against &minus;3.6 ms forecast). This was the closest forecast of the ladder: a pure memory stream with a known byte count is predictable from the bandwidth earlier stages measured. Amdahl predicted 1.021&times;; measured 1.016&times;.</p>
+<h3 id="sec-s4c-prof">Profile evidence: the optimizer block is gone</h3>
+<figure id="fig-s4c-k">
+<img src="../../results/profiles/rtx4060-laptop_ultra9-185h/stage4c_fused_opt/resnet50/nsys/20261119-1537/top_kernel.png">
+<figcaption>Stage 4c (capture 20261119-1537): Kernels rows grouped by name over ~2.7 steps (top) and the CUDA GPU Kernel Summary (bottom). The <code>multi_tensor_apply</code> row of [[fig-s4b-k]] is gone from the visible groups. The fused update (<code>FusedSgdMathFunctor</code>, ~1.2 % of GPU time) is one launch per step, below the visible rows. The rows run back to back across step boundaries. The largest Triton kernel (<code>triton_red_..._871c5b87_65</code>, 4.28 ms) has the same hash name as in 4b: the compiled model is identical.</figcaption>
+</figure>
+<table id="tab-s4c-ss">
+<caption>Reading the 4b ([[fig-s4b-k]]) and 4c ([[fig-s4c-k]]) screenshots side by side</caption>
+<tr><th>What to look at</th><th>4b</th><th>4c</th><th>Reading</th></tr>
+<tr><td><code>multi_tensor_apply</code></td><td>Own row (3.3 %), tall blocks at step boundaries; 60 + 20 + 20 instances</td><td>No row and not in the visible summary</td><td>5 launches &rarr; 1 per step, 6.1 &rarr; 2.3 ms</td></tr>
+<tr><td>Top of the kernel groups</td><td>6.5 % <code>Kernel</code>, <code>s1688gemm</code>, <code>Kernel2</code>, <code>xmma_fprop</code></td><td>7.0 % <code>Kernel</code>, <code>xmma_wgrad</code> 4.6 %, <code>s1688gemm</code> 4.4 / 3.6 %</td><td>Both led by Tensor Core work; shares rise slightly as the step shrinks</td></tr>
+<tr><td>Largest Triton kernel</td><td><code>..._871c5b87_65</code>: 2.3 %, 4.26 ms</td><td>Same name: 2.3 %, 4.28 ms</td><td>Identical generated code; the optimizer is outside the graph</td></tr>
+<tr><td>Convolution kernels</td><td><code>xmma_fprop 64x64x64</code> 3.9 % (200)</td><td><code>xmma_fprop 128x128x32</code> 3.3 % (140)</td><td>Per-process autotuning differences, not the change (see below)</td></tr>
+<tr><td>conv1 / hidden groups</td><td>2.5 %, 4.58 ms / 171</td><td>2.4 %, 4.55 ms / 173</td><td>Unchanged</td></tr>
+</table>
+<p><b>Two 4c captures, 9 ms apart.</b> Capture 20261119-1227 (default warm-up) agrees with both 4b captures in every kernel class except the optimizer (total 183.8 &rarr; 180.4 ms), so it is the like-for-like comparison. Capture 20261119-1537 (120 s warm-up, the one the screenshot comes from) shows 4.9 % more kernel time, because cuDNN's autotuner chose differently for some layers in that process. Under nsys the clocks are not locked and <code>cudnn.benchmark</code> re-times algorithms in every process, so a profiled run's absolute kernel times vary by a few percent. This is exactly why speeds in this report come only from the 5-run suite.</p>
+<figure id="fig-s4c-rep" class="half">
+<img src="../../results/figures/rtx4060-laptop_ultra9-185h/stages_resnet50_stage4c_fused_opt/08_per_repeat.png" class="noborder">
+<figcaption>Each timed run of stages 3c&ndash;4c in run order (left) and its optimizer time (right). The optimizer phase drops from 5.8 to 2.1 ms in every 4c run; 4b's one low run (r3) is visible as the outlier that inflates 4b's CV.</figcaption>
+</figure>
+<div class="card take"><b class="k">Takeaway</b>The fused optimizer removed the last separate cost (6.1 &rarr; 2.3 ms per step) for a small but real 1.016&times;. The ladder is complete. 99.7 % of the step is GPU compute: Tensor Core convolutions and GEMMs (52 % of GPU time, at 77&ndash;91 % of the BF16 peak) and fused BatchNorm passes (47 %, bounded by BatchNorm's two-pass structure). The GPU is power-capped 100 % of the time and the loader is 12.9&times; ahead.</div>
+<div class="card next"><b class="k">Next step &rarr; evaluation, not another rung</b>Every bottleneck class has been addressed. The open items are a second-seed convergence run of the final configuration (accuracy is 1.6 pp under the FP32 baseline, a gap that appeared at the data stage 2b); "after" profiles including an ncu capture of the top Triton reduction; and the data &times; compute matrix that shows the bottleneck moving ([[sec-limits]]).</div>
