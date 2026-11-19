@@ -703,9 +703,14 @@ def fig_supply(L: Ladder, out: Path) -> str:
                 label=f"{SOURCES.get(src, src)}, {dtype} ({u[0]}{' ... ' + u[-1] if len(u) > 1 else ''})")
         hit = g.loc[g["num_workers"] == nw, "images_per_s"]
         if len(hit):
-            at_nw[feed] = hit.iloc[0]
-            ax.annotate(f"{hit.iloc[0]:.0f}", (nw, hit.iloc[0]), xytext=(-6, 6), textcoords="offset points",
-                        ha="right", va="bottom", color=color, fontsize=8, fontweight="semibold")
+            v = hit.iloc[0]
+            # a value close to one already labelled (two pipelines with the same supply, e.g. 2b and 4c) goes
+            # below-right of its point instead of above-left: the curves rise to the right, so that side is free
+            near = any(abs(v - o) < 0.06 * sup["images_per_s"].max() for o in at_nw.values())
+            at_nw[feed] = v
+            ax.annotate(f"{v:.0f}", (nw, v), xytext=(6, -6) if near else (-6, 6), textcoords="offset points",
+                        ha="left" if near else "right", va="top" if near else "bottom", color=color, fontsize=8,
+                        fontweight="semibold")
     ax.axvline(nw, color=AXIS, linewidth=1.2, zorder=1)
     ax.annotate(f"{nw} workers (stage {short(since)})", (nw, 0.80), xycoords=("data", "axes fraction"),
                 xytext=(4, 0), textcoords="offset points", va="top", color=MUTED, fontsize=8)

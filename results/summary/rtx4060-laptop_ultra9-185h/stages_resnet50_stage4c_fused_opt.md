@@ -1,7 +1,7 @@
 # resnet50/stage4c_fused_opt vs the stage before it
 
 - machine: `rtx4060-laptop_ultra9-185h`
-- written: 2026-11-19 12:28
+- written: 2026-11-19 16:45
 - command: `uv run python -m analysis.tables --stage resnet50/stage4c_fused_opt`
 
 Suite `stages` on machine `rtx4060-laptop_ultra9-185h`, median samples/s over the repeats (valid timing, not a profiled run):

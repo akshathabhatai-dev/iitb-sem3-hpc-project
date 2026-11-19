@@ -1,7 +1,7 @@
 # loader_supply
 
 - machine: `rtx4060-laptop_ultra9-185h`
-- written: 2026-11-16 18:01
+- written: 2026-11-19 15:40
 - command: `uv run python -m tools.query_results --suite loader_supply`
 
 ```
@@ -36,6 +36,16 @@ resnet50/stage2a_uint8_gpu configs/resnet50/stage2a_uint8_gpu.toml 38d1985      
    resnet50/stage2b_shards    configs/resnet50/stage2b_shards.toml 38d1985                 NaN 2026-11-15T19:17:58  a8722245db           12          5192                  2.229            63.4     30.07
    resnet50/stage2b_shards    configs/resnet50/stage2b_shards.toml 38d1985                 NaN 2026-11-15T19:17:58  e5898810ea           16          5932                  2.638            83.4      30.1
    resnet50/stage2b_shards    configs/resnet50/stage2b_shards.toml 38d1985                 NaN 2026-11-15T19:17:58  3ee6a347de           20          5894                  2.829            89.4        30
+resnet50/stage4c_fused_opt configs/resnet50/stage4c_fused_opt.toml e72cd72                 NaN 2026-11-19T13:44:50  886e0f3fee            0           785                  20.27            75.1        30
+resnet50/stage4c_fused_opt configs/resnet50/stage4c_fused_opt.toml e72cd72                 NaN 2026-11-19T13:44:50  3a59c77932            1         866.6                  1.221             7.9     30.06
+resnet50/stage4c_fused_opt configs/resnet50/stage4c_fused_opt.toml e72cd72                 NaN 2026-11-19T13:44:50  813ffb2acc            2          1779                  1.201            12.9        30
+resnet50/stage4c_fused_opt configs/resnet50/stage4c_fused_opt.toml e72cd72                 NaN 2026-11-19T13:44:50  8f433271fb            4          2960                  1.403            22.8     30.01
+resnet50/stage4c_fused_opt configs/resnet50/stage4c_fused_opt.toml e72cd72                 NaN 2026-11-19T13:44:50  b91118f47d            6          3849                  1.593            31.8     30.05
+resnet50/stage4c_fused_opt configs/resnet50/stage4c_fused_opt.toml e72cd72                 NaN 2026-11-19T13:44:50  6d10cbb6c5            8          4551                  1.795            41.2     30.07
+resnet50/stage4c_fused_opt configs/resnet50/stage4c_fused_opt.toml e72cd72                 NaN 2026-11-19T13:44:50  9f7234c10f           10          5040                   1.97            51.4     30.03
+resnet50/stage4c_fused_opt configs/resnet50/stage4c_fused_opt.toml e72cd72                 NaN 2026-11-19T13:44:50  cf20a0b2c2           12          5382                  2.195            58.4        30
+resnet50/stage4c_fused_opt configs/resnet50/stage4c_fused_opt.toml e72cd72                 NaN 2026-11-19T13:44:50  6363a303d1           16          6145                  2.606            77.3     30.03
+resnet50/stage4c_fused_opt configs/resnet50/stage4c_fused_opt.toml e72cd72                 NaN 2026-11-19T13:44:50  e7610bcc83           20          5648                  2.894            85.8     30.04
 ```
 
 ```
@@ -45,4 +55,5 @@ config
 resnet50/baseline             10                 NaN                     NaN                     NaN                    NaN          7.9          1038                  12.45           55.49     30.12
 resnet50/stage2a_uint8_gpu    10                 NaN                     NaN                     NaN                    NaN          7.9          1716                  8.422           54.03     30.14
 resnet50/stage2b_shards       10                 NaN                     NaN                     NaN                    NaN          7.9          3704                  3.948           52.04     30.05
+resnet50/stage4c_fused_opt    10                 NaN                     NaN                     NaN                    NaN          7.9          3701                  3.714           46.46     30.03
 ```

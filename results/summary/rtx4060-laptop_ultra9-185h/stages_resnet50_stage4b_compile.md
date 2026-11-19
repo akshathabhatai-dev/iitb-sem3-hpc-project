@@ -1,7 +1,7 @@
 # resnet50/stage4b_compile vs the stage before it
 
 - machine: `rtx4060-laptop_ultra9-185h`
-- written: 2026-11-19 11:47
+- written: 2026-11-19 16:31
 - command: `uv run python -m analysis.tables --stage resnet50/stage4b_compile`
 
 Suite `stages` on machine `rtx4060-laptop_ultra9-185h`, median samples/s over the repeats (valid timing, not a profiled run):
