@@ -718,15 +718,18 @@ def fig_supply(L: Ladder, out: Path) -> str:
     v = L.summary.loc[L.stage, "samples_per_s"]
     lines.append((v, f"GPU demand at {short(L.stage)} ({prec_name(str(L.setting(L.stage, 'compute.precision')))}): "
                      f"{v:.0f} {L.unit.lower()}/s"))
-    lowest = min(val for val, _ in lines)
-    for val, text in lines:  # two lines close together: the lower one is named under it, the others above
-        below = len(lines) > 1 and val == lowest
+    top = sup.loc[sup["config"].isin(users), "images_per_s"].max()  # only the pipelines drawn
+    ymax = max(top, *(val for val, _ in lines)) * 1.3
+    vals = sorted(val for val, _ in lines)
+    # two lines closer than ~7 % of the axis: the lower one is named under its line, so the labels don't stack
+    close = len(vals) > 1 and vals[1] - vals[0] < 0.07 * ymax
+    for val, text in lines:
+        below = close and val == vals[0]
         ax.axhline(val, color=MUTED, linewidth=1.2, linestyle="--", zorder=2)
         ax.annotate(text, (xmax + 0.4, val), xytext=(0, -2 if below else 2), textcoords="offset points",
                     ha="right", va="top" if below else "bottom", color=MUTED, fontsize=8)
     ax.set_xlim(-0.8, xmax + 0.6)
-    top = sup.loc[sup["config"].isin(users), "images_per_s"].max()  # only the pipelines drawn
-    ax.set_ylim(0, max(top, *(val for val, _ in lines)) * 1.3)
+    ax.set_ylim(0, ymax)
     ax.set_xlabel("DataLoader worker processes")
     ax.set_ylabel(f"{L.unit.lower()} / s delivered (no GPU work)")
     ax.set_title("Input-pipeline supply vs GPU demand", loc="left")
@@ -954,6 +957,7 @@ def fig_cost(L: Ladder, out: Path) -> str:
 
 
 AMDAHL_FLOOR = 0.01  # a phase counts as changed when it moved by more than 1 % of the old step
+AMDAHL_SHOW_LIMIT = 10  # the left panel prints "max" only below this (larger: p near 1, see fig_amdahl)
 
 
 def amdahl(old: pd.Series, new: pd.Series) -> dict:
@@ -989,7 +993,9 @@ def fig_amdahl(L: Ladder, out: Path) -> str:
     bars(a1, x, meas, [L.color[b] for _, b in pairs], width=0.6)
     a1.scatter(x, pred, marker="_", s=260, linewidths=2.2, color=INK, zorder=4, label="Amdahl prediction")
     for xi, m, pr, li in zip(x, meas, pred, lim):
-        cap = "" if li <= 1.0001 or li > 1e3 else f"\nmax {li:.2f}x" if li < 10 else f"\nmax {li:.0f}x"
+        # a limit of 10x or more means the change sped up nearly the whole step (p near 1): "max 64x" would read
+        # as a reachable ceiling, so it stays in the table only
+        cap = f"\nmax {li:.2f}x" if 1.0001 < li < AMDAHL_SHOW_LIMIT else ""
         a1.annotate(f"{m:.2f}x{cap}", (xi, max(m, pr)), xytext=(0, 4),
                     textcoords="offset points", ha="center", va="bottom", color=INK, fontsize=7, gid=VALUE)
     top = max(*meas, *pred) * 1.35
@@ -1010,8 +1016,9 @@ def fig_amdahl(L: Ladder, out: Path) -> str:
     a2.plot(sgrid, 1 / ((1 - pc) + pc / sgrid), color=MUTED, linestyle="--",
             label=f"next: GPU compute of {short(L.stage)}, p = {pc:.3f}")
     a2.plot(sgrid, sgrid, color=AXIS, linewidth=1, zorder=1)
-    a2.annotate("p = 1 (linear)", (smax, smax), xytext=(-4, -10), textcoords="offset points", ha="right",
-                color=MUTED, fontsize=7)
+    # named above the line, in the empty corner: below it the "next" curve (p near 1) runs on top of it
+    a2.annotate("p = 1 (linear)", (0.75 * smax + 0.25, 0.75 * smax + 0.25), xytext=(-4, 4),
+                textcoords="offset points", ha="right", va="bottom", color=MUTED, fontsize=7)
     a2.set_xlim(1, smax)
     a2.set_ylim(1, smax * 1.05)
     a2.set_xlabel("speedup s of the part that is improved")
@@ -1028,9 +1035,11 @@ def fig_amdahl(L: Ladder, out: Path) -> str:
             f"than {AMDAHL_FLOOR:.0%} of that step (smaller moves are noise), s = "
             "how much faster they got, prediction 1/((1-p)+p/s), limit 1/(1-p) = those phases costing nothing. "
             "Measured = ratio of median samples/s. Measured below the prediction = phases that got slower "
-            "(last column, ms per step) or wall-clock vs CUDA-event differences. Right: the target's change as a "
-            f"curve over s; dashed: if only {short(L.stage)}'s GPU compute (forward + backward + optimizer, "
-            f"p = {pc:.3f}) got faster, the whole step could gain at most {1 / (1 - pc):.1f}x.\n\n"
+            "(last column, ms per step) or wall-clock vs CUDA-event differences. Left: \"max\" is printed only "
+            f"below {AMDAHL_SHOW_LIMIT}x; a larger limit means p is near 1 (the change sped up almost the whole "
+            "step), which is no reachable ceiling (see the table). Right: the target's change as a curve over s; "
+            f"dashed: if only {short(L.stage)}'s GPU compute (forward + backward + optimizer, p = {pc:.3f}) got faster, the whole "
+            f"step could gain at most {1 / (1 - pc):.1f}x.\n\n"
             "| change | phases that got faster | p | s | predicted | measured | limit | slower phases ms |\n"
             "|---|---|---|---|---|---|---|---|\n" + "\n".join(rows))
 
