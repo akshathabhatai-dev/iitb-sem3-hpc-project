@@ -5,7 +5,7 @@
 - pre-flight: passed (tools/profile_run.py refuses to start otherwise)
 - cache: warm (tools.warm_cache ran just before)
 - command: `tools\capture.bat -Model resnet50 -Stage stage3b_tf32 -Tool nsys`
-- saw: TODO (one or two sentences from the GUI; see the guide's walkthrough)
+- saw: Tensor Active now shows activity (green) during the convolution / GEMM stretches of every step, with gaps where the element-wise and BatchNorm kernels run. The GPU stays continuously busy and CPU steps are ~410 ms (3a: ~500 ms). Element-wise kernels now top this notes.md's kernel table: `CUDAFunctor_add` 8.9 %, threshold `BinaryFunctor` 7.8 %
 
 ## Before -> after
 
@@ -72,6 +72,5 @@ Re-check later: `tools\capture.bat -Model resnet50 -Stage stage3b_tf32 -Tool com
 
 ## Screenshots
 
-- [ ] `timeline_2steps.png`
-- [ ] the stage view from guide section 6 (baseline: `load_gap.png`)
-- [ ] `kernels_top10.png`
+- [x] [`timeline_2steps.png`](timeline_2steps.png) (also the stage view): GPU Metrics with Tensor Active (green bursts in fwd and bwd), SMs Active continuous, CUDA API only launches
+- [ ] [`kernels_top10.png`](kernels_top10.png): **wrong report**: its CLI line reads `stage3a_nosync/.../stage_3a.sqlite`, so it shows 3a's FP32 kernels (`scudnn_128x64_stridedB_small` 9.3 %). Retake it from this capture's `raw/` report

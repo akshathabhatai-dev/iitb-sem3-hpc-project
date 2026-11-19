@@ -71,6 +71,4 @@ Re-check later: `tools\capture.bat -Model resnet50 -Stage stage4c_fused_opt -Too
 
 ## Screenshots
 
-- [ ] `timeline_2steps.png`
-- [ ] the stage view from guide section 6 (baseline: `load_gap.png`)
-- [ ] `kernels_top10.png`
+None in this capture: the screenshots were taken from the re-capture `../20261119-1537`.

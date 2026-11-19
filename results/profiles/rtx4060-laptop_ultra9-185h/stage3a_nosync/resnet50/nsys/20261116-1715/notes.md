@@ -5,7 +5,7 @@
 - pre-flight: passed (tools/profile_run.py refuses to start otherwise)
 - cache: warm (tools.warm_cache ran just before)
 - command: `tools\capture.bat -Model resnet50 -Stage stage3a_nosync -Tool nsys`
-- saw: TODO (one or two sentences from the GUI; see the guide's walkthrough)
+- saw: The per-step `cudaStreamSynchronize` is gone: the CUDA API row is a run of short launch calls, and the CPU's `step` ranges (~220–520 ms) no longer line up with the GPU-projected ones (0.5–1.26 s, overlapping), so the CPU runs ahead and the kernel row has no gaps. `cudnn_benchmark` changed the kernels: FP32 `scudnn_128x64_stridedB_small` (9.3 %) now leads, `wgrad_alg0_engine` / `dgrad_engine` fell to 3.5 % each, and `wgrad_alg1_engine`, split-K and Winograd kernels appear (kernels/step 679 → 716). Tensor Active is still 0 (FP32)
 
 ## Before -> after
 
@@ -72,6 +72,7 @@ Re-check later: `tools\capture.bat -Model resnet50 -Stage stage3a_nosync -Tool c
 
 ## Screenshots
 
-- [ ] `timeline_2steps.png`
-- [ ] the stage view from guide section 6 (baseline: `load_gap.png`)
-- [ ] `kernels_top10.png`
+- [x] [`timeline_2steps.png`](timeline_2steps.png): GPU busy end to end; CPU NVTX steps ~500 ms while the GPU-projected steps stretch to ~1.2 s (they overlap earlier steps' kernels); no long sync bars in CUDA API
+- [x] [`timeline_2steps_tensor_active.png`](timeline_2steps_tensor_active.png) (stage view): the same zoom with SM Issue and Tensor Active rows: Tensor Active 0 % throughout
+- [x] [`kernels_top10.png`](kernels_top10.png): `scudnn_128x64_stridedB_small` 9.3 %, `CUDAFunctor_add` 7.8 %, threshold `BinaryFunctor` 6.7 %, `bn_bw_1C11_kernel_new` 5.8 %
+- [x] [`kernels_top20.png`](kernels_top20.png): the next rows: `wgrad_alg1_engine` 5.0 %, `splitK_interior` 3.9 %, `wgrad_alg0_engine` / `dgrad_engine` 3.5 % each, `sgemm_128x128_nt` 3.1 %, `winograd` 2.4 %

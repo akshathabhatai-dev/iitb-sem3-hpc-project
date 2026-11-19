@@ -5,7 +5,7 @@
 - pre-flight: passed (tools/profile_run.py refuses to start otherwise)
 - cache: warm (tools.warm_cache ran just before)
 - command: `tools\capture.bat -Model resnet50 -Stage stage2a_uint8_gpu -Tool nsys`
-- saw: TODO (one or two sentences from the GUI; see the guide's walkthrough)
+- saw: The HtoD copy shrank from ~6.5 ms to ~1 ms (9.6 MB of uint8 instead of 38.5 MB of float32). It still runs on the side copy engine under `load`, overlapped with the forward; the step-boundary gap is ~1.3 ms. Otherwise the timeline and top kernels match 1b (kernels/step 676 → 679 for the on-GPU cast and normalise; step x 1.01, within noise)
 
 ## Before -> after
 
@@ -72,6 +72,6 @@ Re-check later: `tools\capture.bat -Model resnet50 -Stage stage2a_uint8_gpu -Too
 
 ## Screenshots
 
-- [ ] `timeline_2steps.png`
-- [ ] the stage view from guide section 6 (baseline: `load_gap.png`)
-- [ ] `kernels_top10.png`
+- [x] [`timeline_2steps.png`](timeline_2steps.png): two steps (~598 / 551 ms), GPU continuously busy, one `cudaStreamSynchronize` per step
+- [x] [`memcpy_h2d.png`](memcpy_h2d.png) (stage view: the H2D line): Memcpy HtoD ~1 ms on Async Copy Engine 1, inside the NVTX `load` [9.3 ms], overlapping the first forward kernels
+- [x] [`kernels_top10.png`](kernels_top10.png): same FP32 kernels as 1b (`wgrad_alg0_engine` 10.0 %, `dgrad_engine` 8.8 %)

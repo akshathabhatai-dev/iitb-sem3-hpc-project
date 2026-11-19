@@ -5,7 +5,7 @@
 - pre-flight: passed (tools/profile_run.py refuses to start otherwise)
 - cache: warm (tools.warm_cache ran just before)
 - command: `tools\capture.bat -Model resnet50 -Stage stage4c_fused_opt -Tool nsys -WarmupS 120`
-- saw: TODO (one or two sentences from the GUI; see the guide's walkthrough)
+- saw: The optimizer's `multi_tensor_apply` block (3.3 %, once per step in 4b's `kernels.png`) is no longer among the top kernel groups, and the GPU-projected `opt` time drops from 6.1 to 2.3 ms per step. Everything else matches 4b: the same `triton_` and tensor-core kernels, 753 kernels/step. That fits step x 1.02 (within noise): the optimizer was under 2 % of the step
 
 ## Before -> after
 
@@ -71,6 +71,6 @@ Re-check later: `tools\capture.bat -Model resnet50 -Stage stage4c_fused_opt -Too
 
 ## Screenshots
 
-- [ ] `timeline_2steps.png`
-- [ ] the stage view from guide section 6 (baseline: `load_gap.png`)
-- [ ] `kernels_top10.png`
+- [ ] `timeline_2steps.png`: not taken
+- [ ] the stage view (GPU-projected `opt` range): not taken
+- [x] [`top_kernel.png`](top_kernel.png) (kernel summary): Kernels row per group over ~1.5 steps (no `multi_tensor_apply` group) and the summary: xmma wgrad 4.6 %, `ampere_bf16_s1688gemm` nn 4.4 % / nt 3.6 %, xmma fprop 3.3 %

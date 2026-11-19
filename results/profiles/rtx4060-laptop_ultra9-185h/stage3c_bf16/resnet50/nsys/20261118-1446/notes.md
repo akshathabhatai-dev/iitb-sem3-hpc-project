@@ -5,7 +5,7 @@
 - pre-flight: passed (tools/profile_run.py refuses to start otherwise)
 - cache: warm (tools.warm_cache ran just before)
 - command: `tools\capture.bat -Model resnet50 -Stage stage3c_bf16 -Tool nsys`
-- saw: TODO (one or two sentences from the GUI; see the guide's walkthrough)
+- saw: Tensor Active is busy through the conv / GEMM stretches and CPU steps drop to ~238 ms (3b: ~410 ms). The kernel summary is now led by non-tensor, memory-bound kernels: BF16 `batch_norm_backward_kernel` 12.8 %, `nchwToNhwcKernel` 7.8 % (3,080 layout transposes around the NHWC tensor-core convolutions), `CUDAFunctor_add` 7.7 %. The BF16 xmma / cutlass conv-GEMM kernels are only 3–3.5 % each, and kernels/step went 711 → 955 (autocast casts, transposes). This is why BF16 gives x 1.75 and not x 2
 
 ## Before -> after
 
@@ -71,6 +71,9 @@ Re-check later: `tools\capture.bat -Model resnet50 -Stage stage3c_bf16 -Tool com
 
 ## Screenshots
 
-- [ ] `timeline_2steps.png`
-- [ ] the stage view from guide section 6 (baseline: `load_gap.png`)
-- [ ] `kernels_top10.png`
+- [x] [`timeline_2steps.png`](timeline_2steps.png) (also the stage view: GPU Metrics *Tensor Active*): Tensor Active bursts in fwd and bwd, gaps at the BatchNorm / element-wise stretches
+- [x] [`kernels_top10.png`](kernels_top10.png): `batch_norm_backward_kernel` 12.8 %, `nchwToNhwcKernel` 7.8 %, `CUDAFunctor_add<BFloat16>` 7.7 %, `BinaryFunctor<BFloat16>` 6.7 %, `xmma_wgrad` 3.5 %, `s16816gemm_bf16` 3.4 %
+
+The per-kernel folders in this capture (`CUDAFunctor_add/`, `batch_norm_backward_kernel/`, `nchwToNhwcKernel/`,
+`s16816gemm_bf16/`, `threshold_kernel_impl(BinaryFunctor)/`, `xmma_fprop_implicit_gemm/`, `xmma_wgrad_implicit_gemm/`)
+are Nsight Compute screenshots from the ncu capture `../../ncu/20261118-1740`; they are listed in that notes.md.

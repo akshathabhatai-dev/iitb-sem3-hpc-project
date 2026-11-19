@@ -72,6 +72,7 @@ Re-check later: `tools\capture.bat -Model resnet50 -Stage stage2b_shards -Tool c
 
 ## Screenshots
 
-- [ ] `timeline_2steps.png`
-- [ ] the stage view from guide section 6 (baseline: `load_gap.png`)
-- [ ] `kernels_top10.png`
+- [x] [`timeline_2steps.png`](timeline_2steps.png): two ~555 ms steps, GPU continuously busy, same picture as 2a
+- [x] [`memcpy_h2d.png`](memcpy_h2d.png) (stage view): Memcpy HtoD ~0.9 ms on Async Copy Engine 1, overlapping the first forward kernels; boundary gap ~1.2 ms
+- [x] [`kernels_top10.png`](kernels_top10.png): same FP32 kernels as 2a (`wgrad_alg0_engine` 10.0 %, `dgrad_engine` 8.8 %)
+- [ ] cold-cache view: the shard change shows only cold; see `../../cold/20261115-2020`
