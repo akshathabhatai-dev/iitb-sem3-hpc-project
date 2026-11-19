@@ -283,17 +283,18 @@ def fig_supply_demand() -> None:
             rows = d[d["config"] == f"s0_replay_gpu+{key}"]
             if len(rows):
                 demand[label] = rows["samples_per_s"].median()
-    for value in [v for v in demand.values() if v == v]:
-        ax.axhline(value, color=AXIS, linewidth=1)
-    for label, value in demand.items():
-        if value == value:
-            ax.annotate(f"GPU demand: {label} {value:.0f}/s", (ax.get_xlim()[1], value), xytext=(-4, 3),
-                        textcoords="offset points", ha="right", color=MUTED, fontsize=8)
+    # demand lines often sit within a few img/s of each other, so they are told apart by line style in the
+    # legend rather than by text labels on the plot (which overprinted each other and the legend)
+    styles = ["--", ":", "-."]
+    shown = sorted(((v, k) for k, v in demand.items() if v == v), key=lambda t: -t[0])
+    for i, (value, label) in enumerate(shown):
+        ax.axhline(value, color=MUTED, linewidth=1.2, linestyle=styles[i % len(styles)],
+                   label=f"GPU demand, {label}: {value:.0f}/s")
     ax.set_xlabel("DataLoader worker processes")
     ax.set_ylabel("Images / s delivered (no GPU work)")
-    ax.set_ylim(bottom=0)
+    ax.set_ylim(0, sup["images_per_s"].max() * 1.35)  # headroom so the upper-left legend clears the curves
     ax.set_title("Input-pipeline supply vs GPU demand (input-bound where supply < demand)", loc="left")
-    ax.legend(loc="lower right")
+    ax.legend(loc="upper left", fontsize=8)
     save(fig, "data_supply_vs_demand")
 
 
