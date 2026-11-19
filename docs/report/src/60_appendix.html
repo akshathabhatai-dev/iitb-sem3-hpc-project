@@ -1,0 +1,158 @@
+
+<h2 id="app-repro" class="appendix">Reproducing the results</h2>
+<p>All commands run from the repository root (<code>https://github.com/akshathabhatai-dev/hpc</code>) in PowerShell on Windows, through <code>uv</code>. The complete procedure, with timings and "done when" checks, is <code>docs/RUNBOOK.md</code> (timing) and <code>docs/GUIDE_resnet50.md</code> (profiling).</p>
+<h3 id="app-repro-env">Environment and data</h3>
+<pre>uv sync --frozen                         # Python 3.12, torch 2.14.1+cu130, triton-windows 3.8 (locked)
+uv run python -I tools/prepare_data.py   # Food-101 (~5 GB) and model weights -> data/ (isolated mode)
+uv run python -m tools.build_shards      # pre-resized WebDataset shards for stage 2b (one-off, ~12 min)
+uv run python -m tools.smoke_configs     # functional gate: every config runs a few steps
+uv run python -m tools.check_pipelines   # optimised pipelines feed identical data (exit code 0 required)</pre>
+<h3 id="app-repro-machine">Machine set-up and ceilings (once per machine)</h3>
+<pre># Laptop on AC, Power mode = Best performance; NVIDIA Control Panel: GPU performance counters for all users
+uv run python -m hpc.machine --describe           # machine id, e.g. rtx4060-laptop_ultra9-185h
+uv run python -m hpc.env --record-reference       # pre-flight reference (idle, on AC)
+uv run python -m hpc.env --preflight              # gate: "preflight_failures": "" before every session
+uv run python -m tools.mb_roofline                # FP32/TF32/BF16 peaks, DRAM bandwidth -> ceilings.json
+uv run python -m tools.mb_pcie                    # pinned / pageable H2D and D2H bandwidth
+uv run python -m tools.mb_cpu_threads             # CPU thread scaling + Amdahl fit
+uv run python -m tools.max_batch --config configs/resnet50/baseline.toml --precision bf16 --channels-last</pre>
+<h3 id="app-repro-time">Timing the ladder</h3>
+<pre># one stage at a time, its "before" first; each = 5 fresh-process runs, ~10 min
+uv run python -m hpc.bench --suite stages --only resnet50/baseline
+uv run python -m hpc.bench --suite stages --only resnet50/stage1a_workers
+#   ... stage1b_prefetch, stage2a_uint8_gpu, stage2b_shards, stage3a_nosync, stage3b_tf32,
+#       stage3c_bf16, stage4a_channels_last, stage4b_compile, stage4c_fused_opt
+uv run python -m analysis.tables --stage resnet50/stage1a_workers   # step x vs the inherited stage
+uv run python -m analysis.tables                                     # the whole table
+uv run python -m analysis.stage_figures resnet50/stage4c_fused_opt   # figures 01-20 + figures.md
+uv run python -m tools.query_results --suite stages --config resnet50/stage4c --summary</pre>
+<h3 id="app-repro-prof">Profiling and convergence</h3>
+<pre>tools\capture.bat -Model resnet50 -Stage stage3c_bf16 -Tool nsys          # 20 steps -> notes.md + CSVs
+tools\capture.bat -Model resnet50 -Stage stage3c_bf16 -Tool ncu -Kernels xmma_wgrad_implicit_gemm,...
+tools\capture.bat -Model resnet50 -Stage stage4b_compile -Tool nsys -WarmupS 120
+tools\capture.bat -Model resnet50 -Stage stage4c_fused_opt -Tool compare  # profile vs previous stage
+tools\capture.bat -Stage baseline -Tool cold -RamMap "&lt;path to RAMMap.exe&gt;" # elevated window
+uv run python -m hpc.train --config configs/resnet50/stage4c_fused_opt.toml --mode converge --epochs 5</pre>
+<p>Screenshots are taken in the Nsight Systems and Nsight Compute GUIs following <code>docs/GUIDE_resnet50.md</code> &sect;4&ndash;6 and saved into the capture folder next to <code>notes.md</code>.</p>
+<h3 id="app-repro-report">Rebuilding this report</h3>
+<pre>uv run python docs/report/make_figures.py     # the new figures in docs/report/figures/
+uv run python docs/report/build_report.py     # numbering, lists, page numbers, PDF via headless Edge</pre>
+<p>Rules that keep the data valid: never pass <code>--force</code> (it skips the pre-flight gate); run one experiment at a time; never edit a measured stage in place (every change is a new config file); speeds only from the suite, never from a profiled run.</p>
+
+<h2 id="app-metrics" class="appendix">Complete per-stage metrics</h2>
+<table id="tab-phases" class="small">
+<caption>Per-phase step time, ms (stages suite; median over runs of each run's per-phase CUDA-event mean)</caption>
+<tr><th>ms per step</th><th class="n">Base</th><th class="n">1a</th><th class="n">1b</th><th class="n">2a</th><th class="n">2b</th><th class="n">3a</th><th class="n">3b</th><th class="n">3c</th><th class="n">4a</th><th class="n">4b</th><th class="n">4c</th></tr>
+<tr><td>Step p50 (wall clock)</td><td class="n">1002.4</td><td class="n">645.1</td><td class="n">544.8</td><td class="n">543.5</td><td class="n">543.0</td><td class="n">492.9</td><td class="n">408.4</td><td class="n">236.2</td><td class="n">194.0</td><td class="n">178.8</td><td class="n">175.0</td></tr>
+<tr><td>Step p95</td><td class="n">1088.3</td><td class="n">676.6</td><td class="n">550.5</td><td class="n">545.7</td><td class="n">545.6</td><td class="n">501.6</td><td class="n">418.3</td><td class="n">239.6</td><td class="n">205.2</td><td class="n">189.6</td><td class="n">190.5</td></tr>
+<tr><td>GPU step p50</td><td class="n">535.2</td><td class="n">643.9</td><td class="n">544.0</td><td class="n">542.7</td><td class="n">542.3</td><td class="n">493.3</td><td class="n">406.3</td><td class="n">232.7</td><td class="n">194.8</td><td class="n">181.7</td><td class="n">178.8</td></tr>
+<tr><td>Data wait</td><td class="n">466.1</td><td class="n">0.9</td><td class="n">0.8</td><td class="n">0.7</td><td class="n">0.7</td><td class="n">0.5</td><td class="n">0.5</td><td class="n">0.4</td><td class="n">0.5</td><td class="n">0.5</td><td class="n">0.5</td></tr>
+<tr><td>H2D on compute stream</td><td class="n">5.5</td><td class="n">97.7</td><td class="n">0.0</td><td class="n">0.0</td><td class="n">0.0</td><td class="n">0.0</td><td class="n">0.0</td><td class="n">0.0</td><td class="n">0.0</td><td class="n">0.0</td><td class="n">0.0</td></tr>
+<tr><td>Forward</td><td class="n">153.1</td><td class="n">155.0</td><td class="n">157.6</td><td class="n">157.4</td><td class="n">157.4</td><td class="n">159.0</td><td class="n">142.0</td><td class="n">87.0</td><td class="n">73.8</td><td class="n">55.2</td><td class="n">55.4</td></tr>
+<tr><td>Backward</td><td class="n">371.7</td><td class="n">372.8</td><td class="n">380.0</td><td class="n">377.8</td><td class="n">377.6</td><td class="n">328.2</td><td class="n">259.8</td><td class="n">139.9</td><td class="n">115.4</td><td class="n">120.6</td><td class="n">121.2</td></tr>
+<tr><td>Optimizer</td><td class="n">6.3</td><td class="n">6.5</td><td class="n">6.5</td><td class="n">6.5</td><td class="n">6.5</td><td class="n">6.5</td><td class="n">5.8</td><td class="n">5.8</td><td class="n">5.7</td><td class="n">5.8</td><td class="n">2.1</td></tr>
+<tr><td>Other</td><td class="n">0.3</td><td class="n">13.0</td><td class="n">1.9</td><td class="n">0.9</td><td class="n">0.9</td><td class="n">0.0</td><td class="n">0.0</td><td class="n">0.0</td><td class="n">0.0</td><td class="n">0.0</td><td class="n">0.0</td></tr>
+</table>
+<table id="tab-prof-all" class="small">
+<caption>Profile counters per stage (nsys, 20 profiled steps; shares and counts only)</caption>
+<tr><th>Counter</th><th class="n">Base</th><th class="n">1a</th><th class="n">1b</th><th class="n">2a</th><th class="n">2b</th><th class="n">3a</th><th class="n">3b</th><th class="n">3c</th><th class="n">4a</th><th class="n">4b</th><th class="n">4c</th></tr>
+<tr><td>Capture</td><td class="n">1027-2228</td><td class="n">1114-1210</td><td class="n">1114-2140</td><td class="n">1115-1506</td><td class="n">1115-2015</td><td class="n">1116-1715</td><td class="n">1117-2159</td><td class="n">1118-1446</td><td class="n">1119-0005</td><td class="n">1119-1534</td><td class="n">1119-1537</td></tr>
+<tr><td>GPU busy %</td><td class="n">65.8</td><td class="n">89.3</td><td class="n">99.3</td><td class="n">99.4</td><td class="n">99.4</td><td class="n">99.5</td><td class="n">99.4</td><td class="n">98.7</td><td class="n">98.8</td><td class="n">98.6</td><td class="n">98.4</td></tr>
+<tr><td>Syncs per step</td><td class="n">3</td><td class="n">3</td><td class="n">1</td><td class="n">1</td><td class="n">1</td><td class="n">0</td><td class="n">0</td><td class="n">0</td><td class="n">0</td><td class="n">0</td><td class="n">0</td></tr>
+<tr><td>Kernels per step</td><td class="n">676</td><td class="n">676</td><td class="n">676</td><td class="n">679</td><td class="n">679</td><td class="n">716</td><td class="n">711</td><td class="n">955</td><td class="n">894</td><td class="n">753</td><td class="n">753</td></tr>
+<tr><td>H2D MB / ms per step</td><td class="n">38.5 / 4.1</td><td class="n">38.5 / 51.1</td><td class="n">38.5 / 3.8</td><td class="n">9.6 / 1.0</td><td class="n">9.6 / 1.0</td><td class="n">9.6 / 0.9</td><td class="n">9.6 / 1.0</td><td class="n">9.6 / 1.0</td><td class="n">9.6 / 0.9</td><td class="n">9.6 / 0.9</td><td class="n">9.6 / 0.9</td></tr>
+<tr><td>Load share %</td><td class="n">33</td><td class="n">0</td><td class="n">0</td><td class="n">0</td><td class="n">0</td><td class="n">0</td><td class="n">0</td><td class="n">0</td><td class="n">0</td><td class="n">0</td><td class="n">0</td></tr>
+<tr><td>Tensor Core share of GPU time</td><td class="n">0 %</td><td class="n">0 %</td><td class="n">0 %</td><td class="n">0 %</td><td class="n">0 %</td><td class="n">0 %</td><td class="n">37 %</td><td class="n">40 %</td><td class="n">43 %</td><td class="n">48 %</td><td class="n">49 %</td></tr>
+<tr><td>Median SM clock (suite), MHz</td><td class="n">2055</td><td class="n">1710</td><td class="n">1650</td><td class="n">1680</td><td class="n">1680</td><td class="n">1695</td><td class="n">1740</td><td class="n">1740</td><td class="n">1740</td><td class="n">1770</td><td class="n">1770</td></tr>
+</table>
+
+<h2 id="app-ncu" class="appendix">Nsight Compute kernel tables</h2>
+<p>All ncu captures lock the SM clock at 1.62 GHz and replay each kernel, so only percentages, ratios and roofline placement are comparable, not durations. "Tensor" and "FMA" are the bars of <em>Compute Workload Analysis &rarr; Pipe Utilization (Elapsed Cycles)</em>.</p>
+<table id="tab-ncu-all" class="small long">
+<caption>Every profiled kernel (from each capture's <code>notes.md</code>)</caption>
+<tr><th>Capture</th><th>Kernel (regex stem)</th><th class="n">SM %</th><th class="n">Memory %</th><th class="n">Tensor %</th><th class="n">FMA %</th><th class="n">Ach. occupancy %</th></tr>
+<tr><td rowspan="4">Baseline 20261112-2212</td><td><code>wgrad_alg0_engine</code></td><td class="n">53.0</td><td class="n">52.9</td><td class="n">0.0</td><td class="n">42.3</td><td class="n">32.9</td></tr>
+<tr><td><code>CUDAFunctor_add</code> (vectorised)</td><td class="n">6.9</td><td class="n">91.7</td><td class="n">0.0</td><td class="n">1.2</td><td class="n">83.5</td></tr>
+<tr><td><code>dgrad_engine</code></td><td class="n">70.8</td><td class="n">80.1</td><td class="n">0.0</td><td class="n">51.8</td><td class="n">38.4</td></tr>
+<tr><td><code>ampere_scudnn</code> (128x64 relu_xregs_large)</td><td class="n">73.3</td><td class="n">55.5</td><td class="n">0.0</td><td class="n">52.5</td><td class="n">24.8</td></tr>
+<tr><td rowspan="9">3a 20261117-1136 / -2008</td><td><code>wgrad_alg1_engine</code></td><td class="n">54.7</td><td class="n">64.3</td><td class="n">0.0</td><td class="n">41.1</td><td class="n">43.0</td></tr>
+<tr><td><code>splitK</code> (caught <code>splitKreduce_kernel</code>)</td><td class="n">8.2</td><td class="n">32.0</td><td class="n">0.0</td><td class="n">3.4</td><td class="n">32.2</td></tr>
+<tr><td><code>dgrad_engine</code></td><td class="n">72.0</td><td class="n">81.6</td><td class="n">0.0</td><td class="n">52.7</td><td class="n">39.9</td></tr>
+<tr><td><code>wgrad_alg0_engine</code></td><td class="n">55.7</td><td class="n">59.9</td><td class="n">0.0</td><td class="n">45.4</td><td class="n">32.9</td></tr>
+<tr><td><code>CUDAFunctor_add</code> (generic elementwise)</td><td class="n">39.8</td><td class="n">93.6</td><td class="n">0.0</td><td class="n">14.4</td><td class="n">87.9</td></tr>
+<tr><td><code>ampere_scudnn</code> (128x64 relu_medium)</td><td class="n">70.7</td><td class="n">54.0</td><td class="n">0.0</td><td class="n">51.1</td><td class="n">33.1</td></tr>
+<tr><td><code>BinaryFunctor</code> (div)</td><td class="n">45.0</td><td class="n">91.9</td><td class="n">0.0</td><td class="n">17.8</td><td class="n">88.8</td></tr>
+<tr><td><code>bn_bw_1C11</code> (singleread)</td><td class="n">34.8</td><td class="n">79.5</td><td class="n">0.0</td><td class="n">13.4</td><td class="n">64.5</td></tr>
+<tr><td><code>splitK_interior</code> (-2008)</td><td class="n">49.6</td><td class="n">72.8</td><td class="n">0.0</td><td class="n">40.7</td><td class="n">23.6</td></tr>
+<tr><td rowspan="7">3b 20261117-2209</td><td><code>CUDAFunctor_add</code> (generic)</td><td class="n">39.8</td><td class="n">93.8</td><td class="n">0.0</td><td class="n">14.4</td><td class="n">88.5</td></tr>
+<tr><td><code>ampere_scudnn</code> (conv1, FP32)</td><td class="n">73.3</td><td class="n">55.5</td><td class="n">0.0</td><td class="n">52.5</td><td class="n">24.8</td></tr>
+<tr><td><code>BinaryFunctor</code> (div)</td><td class="n">45.0</td><td class="n">92.0</td><td class="n">0.0</td><td class="n">17.8</td><td class="n">88.6</td></tr>
+<tr><td><code>bn_bw_1C11</code></td><td class="n">36.3</td><td class="n">82.9</td><td class="n">0.0</td><td class="n">14.0</td><td class="n">63.1</td></tr>
+<tr><td><code>256x64_16x4_nt</code> (TF32 CUTLASS GEMM)</td><td class="n">44.6</td><td class="n">31.3</td><td class="n">44.6</td><td class="n">3.3</td><td class="n">8.3</td></tr>
+<tr><td><code>bn_bw_1C11_kernel_new</code></td><td class="n">27.6</td><td class="n">85.7</td><td class="n">0.0</td><td class="n">9.2</td><td class="n">93.9</td></tr>
+<tr><td><code>256x64_16x4_nn</code> (TF32 CUTLASS GEMM)</td><td class="n">22.7</td><td class="n">83.7</td><td class="n">22.7</td><td class="n">3.1</td><td class="n">8.3</td></tr>
+<tr><td rowspan="5">3b 20261118-1736</td><td><code>CUDAFunctor_add</code> (vectorised)</td><td class="n">6.0</td><td class="n">91.8</td><td class="n">0.0</td><td class="n">1.0</td><td class="n">83.9</td></tr>
+<tr><td><code>xmma_wgrad_implicit_gemm</code> (TF32)</td><td class="n">37.9</td><td class="n">21.9</td><td class="n">37.9</td><td class="n">4.7</td><td class="n">8.3</td></tr>
+<tr><td><code>xmma_fprop_implicit_gemm</code> (TF32)</td><td class="n">47.0</td><td class="n">30.5</td><td class="n">47.0</td><td class="n">0.6</td><td class="n">16.2</td></tr>
+<tr><td><code>threshold_kernel_impl</code> (ReLU bwd)</td><td class="n">8.6</td><td class="n">95.6</td><td class="n">0.0</td><td class="n">1.0</td><td class="n">82.9</td></tr>
+<tr><td><code>nchwToNhwcKernel</code></td><td class="n">21.8</td><td class="n">91.7</td><td class="n">0.0</td><td class="n">7.6</td><td class="n">95.0</td></tr>
+<tr><td rowspan="7">3c 20261118-1740</td><td><code>batch_norm_backward_kernel</code> (BF16)</td><td class="n">70.4</td><td class="n">42.2</td><td class="n">0.0</td><td class="n">16.7</td><td class="n">93.6</td></tr>
+<tr><td><code>nchwToNhwcKernel</code> (BF16)</td><td class="n">50.4</td><td class="n">84.6</td><td class="n">0.0</td><td class="n">16.5</td><td class="n">89.4</td></tr>
+<tr><td><code>CUDAFunctor_add</code> (BF16, vectorised)</td><td class="n">14.2</td><td class="n">92.0</td><td class="n">0.0</td><td class="n">2.5</td><td class="n">91.0</td></tr>
+<tr><td><code>threshold_kernel_impl</code> (BF16)</td><td class="n">19.4</td><td class="n">95.8</td><td class="n">0.0</td><td class="n">2.3</td><td class="n">90.3</td></tr>
+<tr><td><code>xmma_wgrad_implicit_gemm</code> (BF16)</td><td class="n">45.6</td><td class="n">45.6</td><td class="n">45.6</td><td class="n">0.4</td><td class="n">8.3</td></tr>
+<tr><td><code>xmma_fprop_implicit_gemm</code> (BF16)</td><td class="n">44.3</td><td class="n">54.4</td><td class="n">44.3</td><td class="n">4.8</td><td class="n">16.4</td></tr>
+<tr><td><code>s16816gemm_bf16</code> (256x128 nn)</td><td class="n">38.3</td><td class="n">39.5</td><td class="n">38.3</td><td class="n">1.3</td><td class="n">16.7</td></tr>
+</table>
+<p class="small">In 3c three stems carried over from 3b (<code>256x64_16x4_nt</code>, <code>256x64_16x4_nn</code>, <code>bn_bw_1C11_kernel_new</code>) matched no kernel: those TF32 / cuDNN kernels no longer run under BF16, which is itself evidence of the change. The 3c screenshots are stored in the nsys capture folder <code>stage3c_bf16/resnet50/nsys/20261118-1446/&lt;kernel&gt;/</code>.</p>
+
+<h2 id="app-index" class="appendix">Profile capture and evidence index</h2>
+<table id="tab-index" class="small long">
+<caption>Where every piece of evidence lives (paths under <code>results/profiles/rtx4060-laptop_ultra9-185h/</code> and <code>results/figures/rtx4060-laptop_ultra9-185h/</code>)</caption>
+<tr><th>Stage</th><th>nsys capture</th><th>Screenshots</th><th>ncu capture(s)</th><th>Stage analysis PDF</th></tr>
+<tr><td>Baseline</td><td><code>baseline/.../nsys/20261027-2228</code></td><td>timeline_2steps, load_gap, kernels_top10</td><td>20261112-2212 (4 kernels, 33 screenshots)</td><td><code>analysis_nsys_baseline.pdf</code>, <code>ncu_baseline_analysis.pdf</code></td></tr>
+<tr><td>1a</td><td><code>stage1a_workers/.../20261114-1210</code></td><td>timeline_2steps, load_gap, memcpy_h2d, kernels_top10</td><td>&ndash;</td><td><code>analysis_nsys_stage1a_vs_baseline.pdf</code></td></tr>
+<tr><td>1b</td><td><code>stage1b_prefetch/.../20261114-214046</code></td><td>timeline_2steps, memcpy_h2d, kernels_top10</td><td>&ndash;</td><td><code>analysis_baseline_vs_1a_vs_1b.pdf</code></td></tr>
+<tr><td>2a</td><td><code>stage2a_uint8_gpu/.../20261115-1506</code></td><td>timeline_2steps, memcpy_h2d, kernels_top10</td><td>&ndash; (cold: 20261116-1622)</td><td><code>analysis_..._vs_2a.pdf</code></td></tr>
+<tr><td>2b</td><td><code>stage2b_shards/.../20261115-2015</code></td><td>timeline_2steps, memcpy_h2d, kernels_top10</td><td>&ndash; (cold: 20261115-2020)</td><td><code>analysis_..._vs_2b.pdf</code></td></tr>
+<tr><td>3a</td><td><code>stage3a_nosync/.../20261116-1715</code></td><td>timeline_2steps, timeline_2steps_tensor_active, kernels_top10/20</td><td>20261117-1136 (8 kernels), 20261117-2008 (splitK_interior)</td><td><code>analysis_..._vs_3a.pdf</code></td></tr>
+<tr><td>3b</td><td><code>stage3b_tf32/.../20261117-2159</code></td><td>timeline_2steps; kernels_top10 (from the 3a report, not used)</td><td>20261117-2209 (7), 20261118-1736 (5)</td><td><code>analysis_..._vs_3b.pdf</code></td></tr>
+<tr><td>3c</td><td><code>stage3c_bf16/.../20261118-1446</code></td><td>timeline_2steps, kernels_top10 (+ the ncu screenshots)</td><td>20261118-1740 (7 matched of 10)</td><td><code>analysis_..._vs_3c.pdf</code></td></tr>
+<tr><td>4a</td><td><code>stage4a_channels_last/.../20261119-0005</code></td><td>kernels, top_kernels</td><td>&ndash;</td><td><code>analysis_..._vs_4a.pdf</code></td></tr>
+<tr><td>4b</td><td><code>stage4b_compile/.../20261119-1534</code> (+ 1146)</td><td>kernels</td><td>&ndash;</td><td><code>analysis_..._vs_4b.pdf</code></td></tr>
+<tr><td>4c</td><td><code>stage4c_fused_opt/.../20261119-1537</code> (+ 1227)</td><td>top_kernel</td><td>&ndash;</td><td><code>analysis_..._vs_4c.pdf</code> (whole ladder)</td></tr>
+</table>
+<p class="small">Timing data: <code>results/raw/rtx4060-laptop_ultra9-185h/stages.csv</code> (55 valid runs), <code>step1_cold.csv</code>, <code>step2_cold.csv</code>, <code>converge.csv</code>, <code>loader_supply.csv</code>, <code>machine_decode.csv</code>, <code>max_batch.csv</code>, <code>cpu_threads.csv</code>; machine ceilings in <code>results/machine/rtx4060-laptop_ultra9-185h/ceilings.json</code>. Raw <code>.nsys-rep</code> / <code>.ncu-rep</code> / <code>.sqlite</code> traces are kept out of git.</p>
+
+<h2 id="app-gloss" class="appendix">Glossary</h2>
+<table id="tab-gloss" class="small long">
+<caption>Terms and metrics used in this report</caption>
+<tr><th>Term</th><th>Meaning</th></tr>
+<tr><td>step &times;</td><td>Median throughput of a stage &divide; median of the stage its config inherits: what one change bought.</td></tr>
+<tr><td>vs baseline</td><td>Median throughput &divide; the baseline's median.</td></tr>
+<tr><td>CV</td><td>Coefficient of variation (std / mean) of throughput over a stage's 5 runs. A step within 2&times; the larger CV is "within noise".</td></tr>
+<tr><td>Data wait</td><td>Time the training loop waits for the next batch from the loader (CUDA-event phase).</td></tr>
+<tr><td>H2D</td><td>Host-to-device copy over PCIe. Pageable: from ordinary memory, staged by the driver. Pinned: from page-locked memory, direct DMA, can be asynchronous.</td></tr>
+<tr><td>GPU busy</td><td>Kernel time &divide; profiled time in the nsys capture.</td></tr>
+<tr><td>Load share</td><td>CPU <code>load</code> NVTX range &divide; step, in the profile.</td></tr>
+<tr><td><code>cudaStreamSynchronize</code></td><td>A CUDA API call in which the CPU waits for all queued GPU work; caused here by <code>loss.item()</code> and pageable copies.</td></tr>
+<tr><td>GPU-projected NVTX</td><td>An NVTX range mapped onto the GPU timeline (first to last kernel launched inside it). Equals GPU time only while the CPU waits every step.</td></tr>
+<tr><td>Tensor Active</td><td>nsys GPU metric: share of cycles the Tensor pipe is busy, averaged over all SMs.</td></tr>
+<tr><td>Speed of light (SOL)</td><td>ncu: compute (SM) and memory throughput as % of their theoretical peaks. Below 60 % on both = latency-bound.</td></tr>
+<tr><td>Arithmetic intensity</td><td>FLOPs (or Tensor operations) per byte moved from a memory level; position on the roofline x-axis.</td></tr>
+<tr><td>Ridge point</td><td>Arithmetic intensity at which a roofline's bandwidth slope meets its compute roof (FP32 25, TF32 49, BF16 102 FLOP/byte on this GPU).</td></tr>
+<tr><td>Occupancy</td><td>Active warps per SM &divide; maximum (48). Limited by registers, shared memory or block size.</td></tr>
+<tr><td>Pipe utilization</td><td>ncu: share of cycles each execution pipe (Tensor, FMA, ALU, LSU) is busy.</td></tr>
+<tr><td>Tail effect</td><td>Idle SMs in the last, partial wave of a kernel whose block count is not a multiple of what fits on all SMs.</td></tr>
+<tr><td>Amdahl's law</td><td>S = 1/((1&minus;p)+p/s): overall speedup when a fraction p of the time becomes s times faster; limit 1/(1&minus;p).</td></tr>
+<tr><td>TF32 / BF16</td><td>TF32: 8-bit exponent, 10-bit mantissa inside Tensor Cores, FP32 storage. BF16: 2-byte storage with FP32's exponent range (no loss scaling).</td></tr>
+<tr><td>Autocast</td><td>PyTorch mixed precision: selected ops run in BF16, others in FP32; weights stay FP32.</td></tr>
+<tr><td>NCHW / NHWC (channels_last)</td><td>Memory orders of an image tensor: channel-major vs pixel-major. Tensor Core convolutions prefer NHWC.</td></tr>
+<tr><td>Kernel fusion</td><td>Merging several operations into one kernel so intermediate results stay in registers instead of DRAM.</td></tr>
+<tr><td>TorchDynamo / AOTAutograd / Inductor</td><td>The capture, backward-derivation and code-generation stages of <code>torch.compile</code>; Inductor emits Triton kernels.</td></tr>
+<tr><td><code>multi_tensor_apply</code> / fused SGD</td><td>Foreach optimizer kernels that update many tensors per launch (several launches per step) vs one fused kernel for the whole update.</td></tr>
+<tr><td>Power-capped share</td><td>Share of NVML samples in which the GPU's power limit was the active throttle reason.</td></tr>
+<tr><td>Warm / cold cache</td><td>Whether the dataset files are in the OS file cache (standby list) or must be read from the SSD.</td></tr>
+</table>
+</body>
+</html>

@@ -1,0 +1,118 @@
+
+<h2 id="sec-intro">Introduction</h2>
+<div class="marker">ZQXBODYSTARTZQX</div>
+<h3 id="sec-motivation">Motivation</h3>
+<p>Most published training-throughput numbers come from data-centre GPUs fed by large CPU servers. A laptop is a harder and more instructive case. Its GPU shares a 50&nbsp;W power budget and a thermal envelope with nothing to spare, its CPU must decode images for the GPU, and one PCIe link connects the two. A naive PyTorch training loop on such a machine leaves much of the hardware idle. The reason is not that any single component is slow, but that the components wait for each other. Finding <em>which</em> component is the bottleneck at each moment, removing it, and proving the removal with measurements is the core skill of high-performance computing applied to AI/ML.</p>
+<p>This project applies that skill to one workload: fine-tuning ResNet-50 [1] on the Food-101 dataset [2]. Every optimisation is introduced as a separate stage, measured with a strict protocol, and explained with a profiler. The goal is not only a faster training loop but an evidence chain: each stage's analysis names the next bottleneck, and the next stage is chosen to remove it.</p>
+
+<h3 id="sec-objectives">Objectives</h3>
+<ol>
+  <li>Build a reproducible measurement harness that turns every optimisation into a configuration file and every speed into a statistically checked number.</li>
+  <li>Remove the input-pipeline bottlenecks (JPEG decoding, host-to-device transfer, CPU cost per image) until the GPU is the only limit.</li>
+  <li>Make the GPU's own work faster: synchronisation, algorithm choice, Tensor Cores and reduced precision, memory layout, kernel fusion and the optimizer.</li>
+  <li>For every stage, explain the measured speedup from the profile (Nsight Systems timelines, kernel summaries, Nsight Compute roofline and pipe analysis) and check it against Amdahl's law.</li>
+  <li>Report the side effects: accuracy, energy, memory, CPU cost and run-to-run stability.</li>
+</ol>
+
+<h3 id="sec-contrib">Contributions</h3>
+<ul>
+  <li>An eleven-stage optimisation ladder for ResNet-50 that takes training from 63.8 to 358.0 img/s (5.61&times;) on an RTX 4060 Laptop GPU. Each stage's speedup is measured over five runs and is either measurable or explicitly flagged as noise.</li>
+  <li>A per-stage account of <em>where the time went</em>: GPU kernel time per step by kernel type for every stage (540 &rarr; 180&nbsp;ms), the share of each bottleneck class, and same-layer Nsight Compute comparisons of FP32, TF32 and BF16 kernels.</li>
+  <li>A forecast-then-measure discipline: each stage's expected speedup was predicted from the previous profile before it was timed. The forecasts are compared with the measurements, including the one that failed (<code>torch.compile</code>) and why.</li>
+  <li>Side-effect accounting: 5-epoch training time 88 &rarr; 18&nbsp;min, GPU energy per image 4.0&times; lower, VRAM 6.6 &rarr; 3.9&nbsp;GB, CPU cost per image 159.5 &rarr; 1.7 core-ms.</li>
+</ul>
+
+<h3 id="sec-org">Organisation of the report</h3>
+<p>[[sec-bg]] introduces the concepts the stages rely on. [[sec-setup]] describes the hardware, software, workload and measurement protocol. [[sec-roadmap]] maps every stage to the part of the training step it optimises. [[sec-base]] to [[sec-s4c]] cover the stages one by one: what changed, the timing result, a detailed reading of the profiler screenshots against the previous stage, a takeaway and the next step. [[sec-e2e]] analyses the ladder end to end, [[sec-disc]] discusses and concludes, and [[sec-limits]] lists limitations and future work. The appendices give the commands to reproduce every number, the complete per-stage metrics, the Nsight Compute kernel tables, an index of all profile captures and a glossary.</p>
+
+<h2 id="sec-bg">Background and related work</h2>
+<h3 id="sec-bg-step">Anatomy of a training step</h3>
+<p>One training step of a data-parallel image classifier does five things in order. (1) <b>Load</b> a batch: read compressed JPEG files, decode, randomly crop, resize and flip them. (2) <b>Transfer</b> the batch from host memory to the GPU over PCIe (H2D). (3) <b>Forward</b> the batch through the network. (4) <b>Backward</b>: compute gradients. (5) <b>Optimizer</b>: update the weights. Steps (1)&ndash;(2) run on the CPU and the copy engine; (3)&ndash;(5) are GPU kernels launched asynchronously by the CPU. The step time is set by whichever path is slowest, and by every point where one side waits for the other. Mohan et al. [16] showed that such <em>data stalls</em> dominate many real training jobs, and that fetch and pre-processing, not compute, often set the speed.</p>
+
+<h3 id="sec-bg-data">Data loading, pinned memory and CUDA streams</h3>
+<p>PyTorch's <code>DataLoader</code> [9] can run the load step in separate worker processes, so decoding happens in parallel with training. A host-to-device copy from ordinary (pageable) memory is staged by the driver through a pinned bounce buffer and blocks the issuing stream. Copies from page-locked (<em>pinned</em>) memory can be done directly by the GPU's DMA (copy) engines and can run asynchronously on a separate CUDA stream, overlapping with kernels on the compute stream [15]. Sending uint8 pixels instead of float32 tensors cuts the PCIe bytes by 4&times; and moves the normalisation to the GPU. Record formats such as WebDataset tar shards [17] replace many small random file reads with large sequential reads, and pre-resizing the images cuts decode cost.</p>
+
+<h3 id="sec-bg-sync">Host synchronisation and algorithm autotuning</h3>
+<p>Kernel launches are asynchronous: the CPU queues work and continues. Any operation that needs a GPU result on the host, such as <code>loss.item()</code>, forces the CPU to wait until all queued work finishes (<code>cudaStreamSynchronize</code>). The GPU then idles while Python launches the next step. cuDNN [10] offers several algorithms for each convolution (implicit GEMM, Winograd, FFT, split-K, direct). With <code>cudnn.benchmark</code> it times them all for each new shape and caches the fastest. Without it, a heuristic picks one.</p>
+
+<h3 id="sec-bg-prec">Tensor Cores and reduced precision</h3>
+<p>Since Volta, NVIDIA GPUs contain Tensor Cores, units that execute small matrix multiply-accumulate (MMA) operations at many times the rate of the FP32 CUDA cores. TF32 keeps FP32's 8-bit exponent but only a 10-bit mantissa inside the Tensor Core, with tensors still stored as FP32. BF16 stores values in 2 bytes with FP32's exponent range, so, unlike FP16, it needs no loss scaling [4, 5]. Mixed-precision training [4] keeps FP32 master weights and runs convolutions and matrix products in reduced precision. On the GPU used here the measured peaks are 5.88 TFLOPS (FP32), 11.5 (TF32) and 23.9 (BF16) ([[tab-ceil]]). Reduced precision also halves the bytes every memory-bound kernel moves.</p>
+
+<h3 id="sec-bg-layout">Memory layout: NCHW vs NHWC</h3>
+<p>PyTorch stores image tensors as NCHW by default (all values of one channel contiguous). Tensor Core convolution kernels in cuDNN prefer NHWC (all channels of one pixel contiguous). With NCHW tensors, cuDNN must transpose inputs and outputs around each convolution. <code>torch.channels_last</code> changes the memory order of the same logical tensor so that no transposes are needed.</p>
+
+<h3 id="sec-bg-fusion">Kernel fusion, torch.compile and fused optimizers</h3>
+<p>In eager mode every operation (BatchNorm, ReLU, residual add) is a separate kernel that reads its input from DRAM and writes its output back. For memory-bound operations, time is proportional to bytes moved, so merging neighbouring operations into one kernel removes whole passes over memory. PyTorch 2's <code>torch.compile</code> [8] captures the model as a graph (TorchDynamo), derives the backward (AOTAutograd) and generates fused Triton [11] kernels (Inductor) for everything that is not a library convolution or GEMM. In the same spirit, a <em>fused</em> optimizer performs the whole SGD update (weight decay, momentum, Nesterov correction, parameter step) in one kernel instead of several multi-tensor passes.</p>
+
+<h3 id="sec-bg-models">Performance models: roofline and Amdahl's law</h3>
+<p>The roofline model [6] bounds a kernel's attainable throughput by <code>min(peak compute, arithmetic intensity &times; memory bandwidth)</code>. Kernels left of the <em>ridge point</em> are memory-bound and gain only from fewer bytes or fewer passes. Kernels right of it are compute-bound and gain from faster math units or lower precision. Amdahl's law [7] bounds the overall gain when a fraction <i>p</i> of the time is made <i>s</i> times faster:</p>
+<div class="eq">S = 1 / ((1 &minus; p) + p / s), &nbsp;&nbsp; S<sub>max</sub> = 1 / (1 &minus; p)</div>
+<p>Both models are used throughout this report: the roofline to classify kernels (Nsight Compute), and Amdahl to forecast each stage from the previous stage's profile and to check the measured speedup.</p>
+
+<h3 id="sec-bg-tools">Profiling tools</h3>
+<p><b>Nsight Systems</b> (nsys) [12] records a timeline of CPU threads, CUDA API calls, kernels, memory copies, NVTX ranges and sampled GPU metrics (SM activity, Tensor activity, PCIe throughput, copy engines). It shows <em>where</em> time goes and where the GPU idles. <b>Nsight Compute</b> (ncu) [13] replays single kernels with locked clocks and reports their speed of light (compute and memory throughput as a percentage of peak), roofline position, pipe utilisation, occupancy and memory traffic. It shows <em>why</em> a kernel takes the time it does.</p>
+
+<h3 id="sec-bg-related">Related work</h3>
+<p>The optimisations studied here are individually well known: they appear in the PyTorch performance tuning guide [15], in NVIDIA's mixed-precision and Tensor Core documentation [4, 14], and in benchmark suites such as MLPerf Training [20], whose submissions combine them on data-centre systems. The timm library's ResNet-50 recipe [3] provides the pretrained weights used here. What this project adds is a one-change-at-a-time ladder on a single power-capped consumer GPU, with each change's effect measured under a controlled protocol and attributed by profiling, so that the <em>interaction</em> between optimisations becomes visible. One example: data-pipeline changes that do nothing once the GPU is the bottleneck become necessary headroom after the compute stages triple the GPU's demand.</p>
+
+<h2 id="sec-setup">Experimental setup</h2>
+<h3 id="sec-hw">Hardware and software</h3>
+<table id="tab-env">
+<caption>Hardware and software environment (all results in this report come from this one machine)</caption>
+<tr><th>Component</th><th>Value</th></tr>
+<tr><td>GPU</td><td>NVIDIA GeForce RTX 4060 Laptop GPU (Ada Lovelace, 24 SMs, 8 GB GDDR6), board power limit 50 W (power mode "Best performance", on AC)</td></tr>
+<tr><td>CPU</td><td>Intel Core Ultra 9 185H (6 P-cores, 8 E-cores, 2 LP E-cores, 22 threads)</td></tr>
+<tr><td>Storage</td><td>NVMe SSD; Windows file cache warm unless stated (cold-cache runs empty the standby list with RAMMap)</td></tr>
+<tr><td>OS / driver</td><td>Windows 11, NVIDIA driver 581.3</td></tr>
+<tr><td>Software</td><td>Python 3.12 (uv-managed), PyTorch 2.14.1 + CUDA 13.0 runtime, cuDNN 9.24, Triton 3.8 (triton-windows), timm, WebDataset</td></tr>
+<tr><td>Profilers</td><td>Nsight Systems 2026.5.1, Nsight Compute 2026.3.1, RAMMap, py-spy</td></tr>
+<tr><td>Machine id</td><td><code>rtx4060-laptop_ultra9-185h</code>: every result lives under <code>results/&lt;kind&gt;/rtx4060-laptop_ultra9-185h/</code></td></tr>
+</table>
+
+<h3 id="sec-workload">Workload: model, data and training recipe</h3>
+<table id="tab-workload">
+<caption>Workload held fixed in every stage (the <code>[run]</code> table of the configuration)</caption>
+<tr><th>Item</th><th>Setting</th></tr>
+<tr><td>Model</td><td>ResNet-50 (timm <code>resnet50.a1_in1k</code>, ImageNet-pretrained [3]), 25.6 M parameters, 101-class head</td></tr>
+<tr><td>Dataset</td><td>Food-101 [2]: 75,750 training and 25,250 test images, 101 classes; a fixed 5,000-image subset for per-epoch validation</td></tr>
+<tr><td>Augmentation</td><td>RandomResizedCrop(224) + horizontal flip (train); Resize(256) + CenterCrop(224) (eval); ImageNet mean/std normalisation</td></tr>
+<tr><td>Optimiser</td><td>SGD, lr 0.02, momentum 0.9, Nesterov, weight decay 5e-5; label smoothing 0.1</td></tr>
+<tr><td>Batch size</td><td>64 (fits FP32 with ~20 % VRAM headroom for autotuning workspaces; [[sec-s4a]] shows throughput is flat from batch 32 upward)</td></tr>
+<tr><td>Seed</td><td>0 for all timing and convergence runs</td></tr>
+</table>
+
+<h3 id="sec-config">Configuration ladder</h3>
+<p>Every stage is a TOML file in <code>configs/resnet50/</code> with four tables: <code>[run]</code> (model, batch, learning rate, seed), <code>[data]</code> (source, workers, pinning, transfer format, prefetcher), <code>[compute]</code> (precision, layout, compile, cuDNN autotuning, per-step sync, fused optimizer) and <code>[bench]</code> (warm-up and timing protocol). Only <code>baseline.toml</code> is a complete configuration. Each stage <code>inherits</code> its parent and overrides one or two keys, so the diff between two files is exactly the optimisation. The SHA-1 of the resolved configuration (without metadata) is the identity of a run. Renaming a file keeps its results, while changing any resolved key forces a re-run. A measured stage is never edited in place: a new idea is always a new file.</p>
+
+<h3 id="sec-protocol">Measurement protocol</h3>
+<ol>
+  <li><b>Pre-flight gate.</b> Before every run, <code>hpc.env.preflight</code> checks AC power, power mode, an idle GPU (clock, temperature, utilisation and memory against a recorded reference) and the power limit. A run that fails the gate is not recorded; <code>--force</code> runs are never valid data.</li>
+  <li><b>Warm-up to a plateau.</b> Each run is a fresh process. It runs the first step (compilation and autotuning) and then trains until the SM clock and GPU temperature agree across two half-windows (at least 45&nbsp;s, at most 300&nbsp;s). The laptop GPU is power-capped within ~10&nbsp;s and thermally stable by ~45&nbsp;s.</li>
+  <li><b>Timed window.</b> 60&nbsp;s and at least 100 steps. Per-phase CUDA events (data wait, H2D, forward, backward, optimizer) are recorded without adding syncs and read back after the window, alongside NVML telemetry (power, clock, temperature, throttle reasons).</li>
+  <li><b>Repeats.</b> 5 runs per stage, one stage at a time (<code>hpc.bench --suite stages --only &lt;stage&gt;</code>), with a GPU cooldown gate between runs. The stage's speed is the median over runs. One experiment at a time: nothing else runs on the laptop.</li>
+  <li><b>Speedup and noise rule.</b> <code>step x</code> = median throughput of the stage &divide; median of the stage it inherits. A step smaller than twice the larger run-to-run coefficient of variation (CV) is reported as "within noise".</li>
+  <li><b>Profiling is separate from timing.</b> Profiled runs (nsys over 20 steps, warm cache; ncu on selected kernels with clocks locked at 1.62&nbsp;GHz) are used only for shares, counts and per-step GPU time, never quoted as speeds.</li>
+  <li><b>Convergence.</b> One 5-epoch run per stage (seed 0) records per-epoch subset accuracy, full-test accuracy at the end and wall-clock training time.</li>
+</ol>
+
+<h3 id="sec-ceil">Machine ceilings</h3>
+<p>Microbenchmarks measured this machine's real limits once, so that every kernel and stage can be quoted as a percentage of what the hardware actually delivers at 50&nbsp;W rather than of datasheet peaks.</p>
+<table id="tab-ceil">
+<caption>Measured machine ceilings (<code>results/machine/rtx4060-laptop_ultra9-185h/ceilings.json</code>)</caption>
+<tr><th>Ceiling</th><th class="n">Measured</th><th>Note</th></tr>
+<tr><td>FP32 (IEEE) matmul peak</td><td class="n">5.88 TFLOPS</td><td>ridge point 25 FLOP/byte</td></tr>
+<tr><td>TF32 Tensor Core peak</td><td class="n">11.5 TFLOPS</td><td>ridge 49 FLOP/byte</td></tr>
+<tr><td>BF16 Tensor Core peak</td><td class="n">23.9 TFLOPS</td><td>ridge 102 FLOP/byte</td></tr>
+<tr><td>DRAM bandwidth</td><td class="n">234 GB/s</td><td>memory-bound kernels reach 205&ndash;235 GB/s</td></tr>
+<tr><td>PCIe H2D pinned / pageable</td><td class="n">12.6 / 10.5 GB/s</td><td>theoretical 15.75 GB/s (PCIe 4.0 x8)</td></tr>
+<tr><td>FP32 GPU-only training ceiling</td><td class="n">117.1 img/s</td><td>model fed one real batch already on the GPU (replay), baseline compute settings</td></tr>
+<tr><td>CPU parallel fraction (Amdahl fit)</td><td class="n">f = 0.67</td><td>ResNet-50 on CPU threads: at most ~3&times; from more threads</td></tr>
+</table>
+<figure id="fig-roofline" class="half">
+<img src="figures/nf0_roofline_rtx4060.png" class="noborder">
+<figcaption>Measured roofline of the RTX 4060 Laptop GPU at its 50 W limit: FP32, TF32 and BF16 compute roofs, their ridge points and the DRAM bandwidth slope (drawn from <code>ceilings.json</code>, measured by <code>tools.mb_roofline</code>). These ceilings are used to express every kernel's and stage's achieved FLOP rate as a percentage of what this GPU can really deliver.</figcaption>
+</figure>
+<figure id="fig-pcie-thermal">
+<div class="pair"><img src="../../results/figures/rtx4060-laptop_ultra9-185h/machine_pcie.png"><img src="../../results/figures/rtx4060-laptop_ultra9-185h/machine_thermal.png"></div>
+<figcaption>Left: host-to-device and device-to-host bandwidth against transfer size, pinned vs pageable (<code>tools.mb_pcie</code>). Right: sustained ResNet-50 training from a cool start (<code>tools.mb_thermal</code>). Under the 50 W cap the SM clock settles at ~1,650 MHz within seconds while the temperature climbs from 55 to ~76 &deg;C; the plateau detector declares steady state at 63 s. This is why every timed run first warms up for at least 45 s and until clock and temperature agree.</figcaption>
+</figure>
