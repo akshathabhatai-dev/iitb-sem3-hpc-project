@@ -1,0 +1,2 @@
+Duration (ns),Start (ns),PID,TID,API Name
+245169217,3773696720,82136,147636,cudaDeviceSynchronize_v3020
