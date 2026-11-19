@@ -8,4 +8,4 @@ How the worker count follows from loader_supply.csv (loader only, no GPU work, 3
 |---|---|---|---|---|---|---|---|---|
 | JPEG files, float (Base) | 117 | 1222 | 10.4x | - | 62 % | 107 | 6.3 | 52 % |
 | JPEG files, uint8 (2a) | 118 | 2103 | 17.9x | - | 68 % | 178 | 3.7 | 52 % |
-| shards, uint8 (2b) | 328 | 4608 | 14.0x | 10.2x | 68 % | 309 | 1.8 | 48 % |
+| shards, uint8 (2b) | 358 | 4608 | 12.9x | 10.2x | 68 % | 309 | 1.8 | 48 % |

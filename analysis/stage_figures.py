@@ -183,13 +183,16 @@ def prec_name(p: str) -> str:
     return p.split("_")[0].upper()
 
 
-def draw_ceilings(ax, caps, x_left: float) -> None:
+def draw_ceilings(ax, caps) -> None:
+    """Dashed GPU-only ceilings, named in a legend: a label on the line would sit on the bars or their values."""
     for p, v in caps:
-        ax.axhline(v, color=INK2, linewidth=1.2, linestyle="--", zorder=1)
-        # below the line: the space above it holds the bars' value labels
-        ax.annotate(f"GPU-only ceiling\n({prec_name(p)}, {v:.1f})", (x_left, v), xytext=(0, -3),  # fits one column
-                    textcoords="offset points", va="top", color=INK2, fontsize=8,
-                    bbox=dict(boxstyle="square,pad=0.1", fc=SURFACE, ec="none"))
+        ax.axhline(v, color=INK2, linewidth=1.2, linestyle="--", zorder=1,
+                   label=f"GPU-only ceiling ({prec_name(p)}, {v:.1f})")
+    if caps:
+        ax.legend(loc="upper left", fontsize=8)
+
+
+VALUE = "value"  # gid of a value label drawn above its bar or marker; tidy() rotates and makes room for these
 
 
 def bars(ax, x, values, colors, labels=None, hatched=None, width=0.6, fontsize=8):
@@ -201,8 +204,52 @@ def bars(ax, x, values, colors, labels=None, hatched=None, width=0.6, fontsize=8
     for xi, v, t in zip(x, values, labels or [None] * len(values)):
         if t is not None and v == v:
             ax.annotate(t, (xi, v), xytext=(0, 3), textcoords="offset points", ha="center", va="bottom",
-                        color=INK, fontsize=fontsize)
+                        color=INK, fontsize=fontsize, gid=VALUE)
     ax.grid(axis="x", visible=False)
+
+
+def _collide(boxes, pad: float = 2.0) -> bool:
+    """True when two neighbouring boxes (left to right) overlap, pad pixels included."""
+    boxes = sorted(boxes, key=lambda b: b.x0)
+    return any(a.x1 + pad > b.x0 and a.y0 < b.y1 and b.y0 < a.y1 for a, b in zip(boxes, boxes[1:]))
+
+
+def tidy(fig) -> None:
+    """Keep text apart on crowded panels (a long ladder): value labels that collide are turned upright, x tick
+    labels that collide are slanted on one line, then each y axis grows until every value label fits inside."""
+    fig.canvas.draw()
+    r = fig.canvas.get_renderer()
+    for ax in fig.axes:
+        vals = [t for t in ax.texts if t.get_gid() == VALUE]
+        if _collide([t.get_window_extent(r) for t in vals]):
+            for t in vals:
+                t.set_rotation(90)
+        ticks = ax.get_xticklabels()
+        if _collide([t.get_window_extent(r) for t in ticks if t.get_text()]):
+            ax.set_xticks(ax.get_xticks(), [t.get_text().replace("\n", " ") for t in ticks], rotation=35,
+                          ha="right", rotation_mode="anchor", fontsize=ticks[0].get_fontsize())
+    fig.canvas.draw()
+    for ax in fig.axes:
+        vals = [t for t in ax.texts if t.get_gid() == VALUE]
+        if not vals:
+            continue
+        log = ax.get_yscale() == "log"
+        f = np.log10 if log else (lambda v: v)
+        lo, hi = ax.get_ylim()
+        y0, span = f(lo), f(hi) - f(lo)
+        height = ax.bbox.height
+        need = span
+        for t in vals:  # anchor at (v - y0) / span * height px, text reaches d px above it: keep both inside
+            d = t.get_window_extent(r).y1 - ax.transData.transform(t.xy)[1]
+            if 0.97 * height - d > 0:
+                need = max(need, (f(t.xy[1]) - y0) * height / (0.97 * height - d))
+        if need > span * 1.0001:
+            ax.set_ylim(lo, 10 ** (y0 + need) if log else y0 + need)
+
+
+def save(fig, name: str, out: Path) -> None:
+    tidy(fig)
+    plots.save(fig, name, out)
 
 
 # ------------------------------------------------------------------ suite figures
@@ -219,16 +266,16 @@ def fig_throughput(L: Ladder, out: Path) -> str:
     for xi, v, top, r in zip(x, med, s["thr_max"], sp):
         ax.annotate(f"{v:.1f}\n{r:.2f}x" if r == r else f"{v:.1f}", (xi, top), xytext=(0, 5),
                     textcoords="offset points", ha="center", va="bottom", color=INK, fontsize=9,
-                    bbox=dict(boxstyle="square,pad=0.15", fc=SURFACE, ec="none"))
+                    bbox=dict(boxstyle="square,pad=0.15", fc=SURFACE, ec="none"), gid=VALUE)
     caps = ceilings_for(L)
-    draw_ceilings(ax, caps, -0.45)
+    draw_ceilings(ax, caps)
     ax.set_xticks(x, [label(c) for c in s.index])
     ax.set_ylim(0, max([*s["thr_max"], *[v for _, v in caps]]) * 1.25)
     n = int(s["runs"].min())
     ax.set_ylabel(f"{L.unit} / s (median of {n} runs)")
     ax.set_title(f"Training throughput, {MODEL_TITLE.get(L.model, L.model)} (whiskers: min-max of {n} runs)",
                  loc="left")
-    plots.save(fig, "01_throughput", out)
+    save(fig, "01_throughput", out)
     rows = [f"| {label(c, ' ')} | {r.samples_per_s:.1f} | {r.thr_min:.1f}-{r.thr_max:.1f} | "
             f"{r.step_speedup:.2f}x | {sp[c]:.2f}x | {r.run_cv:.1%} |" for c, r in s.iterrows()]
     return ("Median throughput per stage, min-max whiskers; label = median and speedup over the baseline."
@@ -271,7 +318,7 @@ def fig_step_breakdown(L: Ladder, out: Path) -> str:
     h = ax.get_position().height * fig.get_figheight()
     ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.5 / h), ncol=6, fontsize=8, handlelength=1.4,
               columnspacing=1.0)
-    plots.save(fig, "02_step_breakdown", out)
+    save(fig, "02_step_breakdown", out)
     tab = pd.concat([p50.rename("Step p50 (wall clock)"), L.med("gpu_step_ms_p50").rename("GPU step p50"), ph],
                     axis=1)
     lines = ["| ms per step | " + " | ".join(label(c, " ") for c in tab.index) + " |",
@@ -296,9 +343,9 @@ def fig_cpu(L: Ladder, out: Path) -> str:
     a2.set_ylabel("%")
     a2.set_title("Whole-machine CPU % (timed window)", loc="left")
     for ax in (a1, a2):
-        ax.set_xticks(x, [short(c) for c in L.stages], fontsize=8)  # two panels: no room for descriptions
+        ax.set_xticks(x, [tick(c) for c in L.stages], fontsize=8)  # two panels: no room for descriptions
     fig.tight_layout(w_pad=2.5)
-    plots.save(fig, "06_cpu", out)
+    save(fig, "06_cpu", out)
     return ("Left: CPU time of the trainer and its workers over the timed window / samples trained. Right: CPU "
             "utilisation of the whole machine. " + ", ".join(
                 f"{label(c, ' ')} {a:.1f} core-ms, {b:.0f} %" for c, a, b in zip(L.stages, v, pct)) + ".")
@@ -315,7 +362,7 @@ def fig_power_clock(L: Ladder, out: Path) -> str:
               (axes[2], capped, "{:.0f}", "Power-throttled (%)")]
     for ax, vals, f, title in panels:
         bars(ax, x, vals.to_numpy(), L.colors(), [f.format(t) for t in vals], width=0.65)
-        ax.set_xticks(x, [short(c) for c in L.stages], fontsize=8)
+        ax.set_xticks(x, [tick(c) for c in L.stages], fontsize=8)
         ax.set_title(title, loc="left", fontsize=9)
         ax.set_ylim(0, max(vals.max(), 1) * 1.2)
     if limit == limit:
@@ -323,7 +370,7 @@ def fig_power_clock(L: Ladder, out: Path) -> str:
         axes[0].set_ylim(0, max(pw.max(), limit) * 1.2)
     axes[2].set_ylim(0, 115)
     fig.tight_layout(w_pad=1.5)
-    plots.save(fig, "07_gpu_power_clock", out)
+    save(fig, "07_gpu_power_clock", out)
     return ("Mean board power (dashed: limit), median SM clock and share of telemetry samples with the GPU "
             "power-capped, timed window: " + ", ".join(
                 f"{short(c)} {p:.1f} W / {k:.0f} MHz / {t:.0f} %" for c, p, k, t in zip(L.stages, pw, clk, capped))
@@ -356,7 +403,7 @@ def fig_per_repeat(L: Ladder, out: Path) -> str:
     fig.legend(*a1.get_legend_handles_labels(), loc="lower center", bbox_to_anchor=(0.5, -0.1),
                ncol=min(len(L.recent), 4), fontsize=8)
     fig.tight_layout(w_pad=2.5)
-    plots.save(fig, "08_per_repeat", out)
+    save(fig, "08_per_repeat", out)
     return (f"Each repeat in run order, stages {', '.join(short(s) for s in L.recent)}. Right: {name} (the phase "
             f"that changed most from {short(L.previous) if L.previous else '-'} to {short(L.stage)}).")
 
@@ -371,7 +418,7 @@ def fig_runs_vs_clock(L: Ladder, out: Path) -> str:
     ax.set_ylabel(f"{L.unit.lower()} / s, each run")
     ax.set_title("Runs vs SM clock", loc="left")
     ax.legend(loc="best", fontsize=8)
-    plots.save(fig, "09_runs_vs_clock", out)
+    save(fig, "09_runs_vs_clock", out)
     return ("Each timed run's throughput against its median SM clock: a stage whose points rise with the clock is "
             "GPU-bound; " + ", ".join(
                 f"{short(s)} {L.runs.loc[L.runs['config'] == s, 'sm_clock_median'].min():.0f}-"
@@ -423,7 +470,7 @@ def fig_cold(L: Ladder, out: Path) -> str:
     for ax in (a1, a2):
         ax.set_xticks(x, names, fontsize=7)
     fig.tight_layout(w_pad=2)
-    plots.save(fig, "10_cold_cache", out)
+    save(fig, "10_cold_cache", out)
     return ("Warm (solid, stages suite) vs cold cache (hatched; " + ", ".join(sorted(set(cold["source"])))
             + ", RAMMap standby list emptied before each repeat): " + "; ".join(
                 f"{short(s)} {'warm' if w else 'cold'} {m:.1f} ({len(g)} runs, data-wait {d:.1f} %)"
@@ -461,7 +508,7 @@ def fig_stability(L: Ladder, out: Path) -> str:
     ax.set_ylabel(f"{L.unit.lower()} / s, each run")
     ax.set_title(f"Every timed run from stage {short(st[0])} on"
                  + (" (squares: cold cache)" if len(cold) else ""), loc="left")
-    plots.save(fig, "13_stability", out)
+    save(fig, "13_stability", out)
     return ("Every timed run of " + ", ".join(label(c, " ") for c in st) + "; CV = std/mean over the suite's runs: "
             + ", ".join(f"{short(c)} {L.summary.loc[c, 'run_cv']:.1%}" for c in st)
             + (f". Squares: {len(cold)} cold-cache runs." if len(cold) else "."))
@@ -530,7 +577,7 @@ def fig_h2d(L: Ladder, out: Path) -> str:
     for ax in (a1, a2):
         ax.set_xticks(x, [label(s) for s in st], fontsize=7 if len(st) > 5 else 8)
     fig.tight_layout(w_pad=2.5)
-    plots.save(fig, "04_h2d_copy", out)
+    save(fig, "04_h2d_copy", out)
     missing = [short(s) for s in L.stages if s not in m]
     return ("Host-to-device copies per profiled step (nsys_cuda_gpu_mem_size_sum / _time_sum, latest capture per "
             "stage). Hatched = side-stream prefetcher, the copy overlaps compute: " + ", ".join(
@@ -552,11 +599,11 @@ def fig_counters(L: Ladder, out: Path) -> str:
         vals = [m[s][key] for s in st]
         bars(ax, x, vals, [L.color[s] for s in st], [f.format(v) for v in vals], width=0.65)
         ax.set_ylim(0, max(max(vals), 1) * 1.2)
-        ax.set_xticks(x, [short(s) for s in st], fontsize=8)
+        ax.set_xticks(x, [tick(s) for s in st], fontsize=8)
         ax.set_title(title, loc="left", fontsize=9)
     axes[0].set_ylim(0, 115)
     fig.tight_layout(w_pad=1.5)
-    plots.save(fig, "05_profile_counters", out)
+    save(fig, "05_profile_counters", out)
     return ("From each stage's latest nsys capture (20 profiled steps; shares and counts only): GPU busy = kernel "
             "time / profiled time; cudaStreamSynchronize calls per step; kernel launches per step. " + ", ".join(
                 f"{short(s)} {m[s]['busy']:.1f} % / {m[s]['syncs']:.0f} / {m[s]['kernels']:.0f}" for s in st) + ".")
@@ -623,7 +670,7 @@ def fig_phase_delta(L: Ladder, out: Path) -> str:
     fig.legend(handles, [label(a, " "), label(b, " ")], loc="lower center", bbox_to_anchor=(0.5, -0.08), ncol=2,
                fontsize=8)
     fig.tight_layout(w_pad=3)
-    plots.save(fig, "03_phase_delta", out)
+    save(fig, "03_phase_delta", out)
     return text
 
 
@@ -671,18 +718,23 @@ def fig_supply(L: Ladder, out: Path) -> str:
     v = L.summary.loc[L.stage, "samples_per_s"]
     lines.append((v, f"GPU demand at {short(L.stage)} ({prec_name(str(L.setting(L.stage, 'compute.precision')))}): "
                      f"{v:.0f} {L.unit.lower()}/s"))
-    for val, text in lines:
-        ax.axhline(val, color=MUTED, linewidth=1.2, linestyle="--", zorder=2)
-        ax.annotate(text, (xmax + 0.4, val), xytext=(0, 2), textcoords="offset points", ha="right",
-                    va="bottom", color=MUTED, fontsize=8)
-    ax.set_xlim(-0.8, xmax + 0.6)
     top = sup.loc[sup["config"].isin(users), "images_per_s"].max()  # only the pipelines drawn
-    ax.set_ylim(0, max(top, *(val for val, _ in lines)) * 1.3)
+    ymax = max(top, *(val for val, _ in lines)) * 1.3
+    vals = sorted(val for val, _ in lines)
+    # two lines closer than ~7 % of the axis: the lower one is named under its line, so the labels don't stack
+    close = len(vals) > 1 and vals[1] - vals[0] < 0.07 * ymax
+    for val, text in lines:
+        below = close and val == vals[0]
+        ax.axhline(val, color=MUTED, linewidth=1.2, linestyle="--", zorder=2)
+        ax.annotate(text, (xmax + 0.4, val), xytext=(0, -2 if below else 2), textcoords="offset points",
+                    ha="right", va="top" if below else "bottom", color=MUTED, fontsize=8)
+    ax.set_xlim(-0.8, xmax + 0.6)
+    ax.set_ylim(0, ymax)
     ax.set_xlabel("DataLoader worker processes")
     ax.set_ylabel(f"{L.unit.lower()} / s delivered (no GPU work)")
     ax.set_title("Input-pipeline supply vs GPU demand", loc="left")
     ax.legend(loc="upper left", fontsize=8)
-    plots.save(fig, "11_loader_supply", out)
+    save(fig, "11_loader_supply", out)
     return ("Loader-only supply against workers (loader_supply.csv). Dashed: " + "; ".join(t for _, t in lines)
             + f". At {nw} workers: " + ", ".join(f"{c.split('/', 1)[1]} {val:.0f}" for c, val in at_nw.items())
             + f" {L.unit1}s/s.")
@@ -710,7 +762,7 @@ def fig_variance(L: Ladder, out: Path) -> str:
     ax.set_ylabel("% from the stage's median")
     ax.set_title(f"Repeat-to-repeat variation ({int(L.summary.loc[L.stages, 'runs'].min())} runs per stage)",
                  loc="left")
-    plots.save(fig, "14_variance", out)
+    save(fig, "14_variance", out)
     return ("Each timed run's samples/s as % from its stage's median (stages suite); CV = std/mean: " + ", ".join(
         f"{short(s)} {L.summary.loc[s, 'run_cv']:.1%}" for s in L.stages)
         + ". analysis.tables flags a step x within twice the larger CV as noise.")
@@ -752,7 +804,7 @@ def fig_time_to_accuracy(L: Ladder, out: Path) -> str:
     ax.set_title("Time to accuracy" + (f" (no convergence run yet: {', '.join(missing)})" if missing else ""),
                  loc="left")
     ax.legend(loc="lower right", fontsize=8)
-    plots.save(fig, "15_time_to_accuracy", out)
+    save(fig, "15_time_to_accuracy", out)
     return ("Accuracy on the fixed eval subset after each epoch against cumulative training time (converge.csv); "
             "star = full test set at the end. " + "; ".join(lines) + "."
             + (f" Not run to convergence yet: {', '.join(missing)}." if missing else ""))
@@ -773,7 +825,7 @@ def fig_latency(L: Ladder, out: Path) -> str:
     for xi, v in zip(x, p50):
         a1.annotate(f"{v:.0f}", (xi, v), xytext=(0, -12), textcoords="offset points", ha="center", va="top",
                     color=INK, fontsize=8)
-    a1.set_xticks(x, [short(s) for s in L.stages], fontsize=8)
+    a1.set_xticks(x, [tick(s) for s in L.stages], fontsize=8)
     a1.set_ylim(0, max(p95.max(), p50.max()) * 1.12)
     a1.set_ylabel("ms per training step")
     a1.set_title("Step latency (dots p50, dashed p95)", loc="left", fontsize=9)
@@ -781,23 +833,26 @@ def fig_latency(L: Ladder, out: Path) -> str:
     a2.scatter(thr, p50, s=46, color=L.colors(), edgecolors=SURFACE, linewidths=1.2, zorder=3)
     groups: list[list[str]] = []  # stages on (nearly) the same point share one label
     for s in L.stages:
-        if groups and abs(thr[s] / thr[groups[-1][0]] - 1) < 0.02 and abs(p50[s] / p50[groups[-1][0]] - 1) < 0.02:
+        if groups and abs(thr[s] / thr[groups[-1][0]] - 1) < 0.03 and abs(p50[s] / p50[groups[-1][0]] - 1) < 0.03:
             groups[-1].append(s)
         else:
             groups.append([s])
+    # the curve falls to the right: a label goes up-right unless its nearest neighbour (in axes units) is there
+    pos = [(thr[g[0]] / (thr.max() * 1.15), p50[g[0]] / (p50.max() * 1.12)) for g in groups]
     for i, g in enumerate(groups):
-        t, v = thr[g[0]], p50[g[0]]
-        a2.annotate("/".join(short(s) for s in g), (t, v), xytext=(6, 2) if i % 2 == 0 else (-6, -4),
-                    textcoords="offset points",
-                    ha="left" if i % 2 == 0 else "right", va="bottom" if i % 2 == 0 else "top", color=INK2,
-                    fontsize=8)
+        others = [p for j, p in enumerate(pos) if j != i]
+        near = min(others, key=lambda p: (p[0] - pos[i][0]) ** 2 + (p[1] - pos[i][1]) ** 2) if others else pos[i]
+        right = near[0] <= pos[i][0]
+        a2.annotate("/".join(short(s) for s in g), (thr[g[0]], p50[g[0]]), xytext=(6, 2) if right else (-6, -4),
+                    textcoords="offset points", ha="left" if right else "right", va="bottom" if right else "top",
+                    color=INK2, fontsize=8)
     a2.set_xlim(0, thr.max() * 1.15)
     a2.set_ylim(0, p50.max() * 1.12)
     a2.set_xlabel(f"{L.unit.lower()} / s (median)")
     a2.set_ylabel("step p50, ms")
     a2.set_title("Latency vs throughput", loc="left", fontsize=9)
     fig.tight_layout(w_pad=2.5)
-    plots.save(fig, "16_latency", out)
+    save(fig, "16_latency", out)
     rows = [f"| {label(s, ' ')} | {int(b)} | {a:.1f} | {c:.1f} | {a / b:.2f} | {t:.1f} |"
             for s, b, a, c, t in zip(L.stages, batch, p50, p95, thr)]
     return ("Wall-clock time per training step (stages suite, median over runs of each run's p50 / p95), and each "
@@ -843,7 +898,7 @@ def fig_batch_scaling(L: Ladder, out: Path) -> str:
     a2.set_title("Throughput vs batch", loc="left", fontsize=9)
     a2.legend(loc="lower right", fontsize=7)
     fig.tight_layout(w_pad=2.5)
-    plots.save(fig, "17_batch_scaling", out)
+    save(fig, "17_batch_scaling", out)
     sha = ", ".join(sorted(set(mb["git_sha"].astype(str))))
     return (f"tools.max_batch rows ({L.model}, {prec_name(prec)}, channels_last={cl}, git {sha}; median per batch "
             f"of {mb.groupby('batch_size').size().max()} sweeps): one synthetic batch resident on the GPU, so no "
@@ -883,7 +938,7 @@ def fig_cost(L: Ladder, out: Path) -> str:
         ax.set_xticks(x, [tick(s) for s in L.stages], fontsize=7)
         ax.set_title(title, loc="left", fontsize=9)
     fig.tight_layout(w_pad=1.5)
-    plots.save(fig, "18_cost", out)
+    save(fig, "18_cost", out)
     base = L.stages[0]
     head = f"| stage | power W | {L.unit1}s/s | J per {L.unit1} | x less energy vs {short(base)} |"
     rows = [f"| {label(s, ' ')} | {pw[s]:.1f} | {thr[s]:.1f} | {j[s]:.3f} | {j[base] / j[s]:.2f}x |"
@@ -902,6 +957,7 @@ def fig_cost(L: Ladder, out: Path) -> str:
 
 
 AMDAHL_FLOOR = 0.01  # a phase counts as changed when it moved by more than 1 % of the old step
+AMDAHL_SHOW_LIMIT = 10  # the left panel prints "max" only below this (larger: p near 1, see fig_amdahl)
 
 
 def amdahl(old: pd.Series, new: pd.Series) -> dict:
@@ -937,16 +993,18 @@ def fig_amdahl(L: Ladder, out: Path) -> str:
     bars(a1, x, meas, [L.color[b] for _, b in pairs], width=0.6)
     a1.scatter(x, pred, marker="_", s=260, linewidths=2.2, color=INK, zorder=4, label="Amdahl prediction")
     for xi, m, pr, li in zip(x, meas, pred, lim):
-        cap = "" if li <= 1.0001 or li > 1e3 else f"\nmax {li:.2f}x" if li < 10 else f"\nmax {li:.0f}x"
+        # a limit of 10x or more means the change sped up nearly the whole step (p near 1): "max 64x" would read
+        # as a reachable ceiling, so it stays in the table only
+        cap = f"\nmax {li:.2f}x" if 1.0001 < li < AMDAHL_SHOW_LIMIT else ""
         a1.annotate(f"{m:.2f}x{cap}", (xi, max(m, pr)), xytext=(0, 4),
-                    textcoords="offset points", ha="center", va="bottom", color=INK, fontsize=7)
+                    textcoords="offset points", ha="center", va="bottom", color=INK, fontsize=7, gid=VALUE)
     top = max(*meas, *pred) * 1.35
     a1.axhline(1, color=AXIS, linewidth=1, zorder=1)
     a1.set_ylim(0, top)
     a1.set_xticks(x, [f"{tick(a)}→\n{short(b)}" for a, b in pairs], fontsize=7)
     a1.set_ylabel("speedup over the previous stage")
     a1.set_title("Each change: measured vs Amdahl", loc="left", fontsize=9)
-    a1.legend(loc="upper left", fontsize=7)
+    a1.legend(loc="upper right", fontsize=7)  # the late, small changes leave the right side free
     t = A[L.stage]
     smax = max(4.0, 2.5 * t["s"]) if np.isfinite(t["s"]) else 4.0
     sgrid = np.linspace(1, smax, 200)
@@ -958,8 +1016,9 @@ def fig_amdahl(L: Ladder, out: Path) -> str:
     a2.plot(sgrid, 1 / ((1 - pc) + pc / sgrid), color=MUTED, linestyle="--",
             label=f"next: GPU compute of {short(L.stage)}, p = {pc:.3f}")
     a2.plot(sgrid, sgrid, color=AXIS, linewidth=1, zorder=1)
-    a2.annotate("p = 1 (linear)", (smax, smax), xytext=(-4, -10), textcoords="offset points", ha="right",
-                color=MUTED, fontsize=7)
+    # named above the line, in the empty corner: below it the "next" curve (p near 1) runs on top of it
+    a2.annotate("p = 1 (linear)", (0.75 * smax + 0.25, 0.75 * smax + 0.25), xytext=(-4, 4),
+                textcoords="offset points", ha="right", va="bottom", color=MUTED, fontsize=7)
     a2.set_xlim(1, smax)
     a2.set_ylim(1, smax * 1.05)
     a2.set_xlabel("speedup s of the part that is improved")
@@ -967,7 +1026,7 @@ def fig_amdahl(L: Ladder, out: Path) -> str:
     a2.set_title("Amdahl's law: S = 1 / ((1-p) + p/s)", loc="left", fontsize=9)
     a2.legend(loc="upper left", fontsize=7)
     fig.tight_layout(w_pad=2.5)
-    plots.save(fig, "19_amdahl", out)
+    save(fig, "19_amdahl", out)
     rows = [f"| {short(r['prev'])} → {short(b)} | {', '.join(r['phases']) or '-'} | {r['p']:.3f} | {r['s']:.2f}x | "
             f"{r['pred']:.3f}x | {r['meas']:.3f}x | {r['limit']:.2f}x | {r['slower_ms']:+.1f} |"
             for b, r in A.items()]
@@ -976,9 +1035,11 @@ def fig_amdahl(L: Ladder, out: Path) -> str:
             f"than {AMDAHL_FLOOR:.0%} of that step (smaller moves are noise), s = "
             "how much faster they got, prediction 1/((1-p)+p/s), limit 1/(1-p) = those phases costing nothing. "
             "Measured = ratio of median samples/s. Measured below the prediction = phases that got slower "
-            "(last column, ms per step) or wall-clock vs CUDA-event differences. Right: the target's change as a "
-            f"curve over s; dashed: if only {short(L.stage)}'s GPU compute (forward + backward + optimizer, "
-            f"p = {pc:.3f}) got faster, the whole step could gain at most {1 / (1 - pc):.1f}x.\n\n"
+            "(last column, ms per step) or wall-clock vs CUDA-event differences. Left: \"max\" is printed only "
+            f"below {AMDAHL_SHOW_LIMIT}x; a larger limit means p is near 1 (the change sped up almost the whole "
+            "step), which is no reachable ceiling (see the table). Right: the target's change as a curve over s; "
+            f"dashed: if only {short(L.stage)}'s GPU compute (forward + backward + optimizer, p = {pc:.3f}) got faster, the whole "
+            f"step could gain at most {1 / (1 - pc):.1f}x.\n\n"
             "| change | phases that got faster | p | s | predicted | measured | limit | slower phases ms |\n"
             "|---|---|---|---|---|---|---|---|\n" + "\n".join(rows))
 

@@ -103,7 +103,7 @@ Cost of training per stage. Energy = mean GPU board power (NVML, timed window) /
 
 ## 19_amdahl.png
 
-Amdahl's law per change, from the per-phase step times of figure 02 (Other included, so the phases add up to the mean step): p = share of the previous stage's step in the phases that got faster by more than 1% of that step (smaller moves are noise), s = how much faster they got, prediction 1/((1-p)+p/s), limit 1/(1-p) = those phases costing nothing. Measured = ratio of median samples/s. Measured below the prediction = phases that got slower (last column, ms per step) or wall-clock vs CUDA-event differences. Right: the target's change as a curve over s; dashed: if only 1b's GPU compute (forward + backward + optimizer, p = 0.995) got faster, the whole step could gain at most 194.0x.
+Amdahl's law per change, from the per-phase step times of figure 02 (Other included, so the phases add up to the mean step): p = share of the previous stage's step in the phases that got faster by more than 1% of that step (smaller moves are noise), s = how much faster they got, prediction 1/((1-p)+p/s), limit 1/(1-p) = those phases costing nothing. Measured = ratio of median samples/s. Measured below the prediction = phases that got slower (last column, ms per step) or wall-clock vs CUDA-event differences. Left: "max" is printed only below 10x; a larger limit means p is near 1 (the change sped up almost the whole step), which is no reachable ceiling (see the table). Right: the target's change as a curve over s; dashed: if only 1b's GPU compute (forward + backward + optimizer, p = 0.995) got faster, the whole step could gain at most 194.0x.
 
 | change | phases that got faster | p | s | predicted | measured | limit | slower phases ms |
 |---|---|---|---|---|---|---|---|
