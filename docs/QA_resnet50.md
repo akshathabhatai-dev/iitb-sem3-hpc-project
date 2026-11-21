@@ -1487,3 +1487,27 @@ which is FP32 CUDA cores → BF16 tensor cores for the weight gradient.
 course's "when to stop" (P §10): diminishing returns, no dominant kernel left. Further gains would need a different kind
 of change, to the workload (batch size) or the model itself, not another flag.
 CUDA graphs would only cut CPU launch cost, and the GPU is already ~98 % busy.
+
+## Run audit (2026-11-21)
+
+**Q: Was there any issue in my stage runs? Do I have to run anything again?**
+Checked all 55 `stages` rows on this machine (`query_results --suite stages --config resnet50/`): no pre-flight
+failures, every run reached its plateau, and no recompiles in a window. `git_dirty` is True on every row (runs made
+with uncommitted files in the tree). That's a reproducibility note, not a data problem: the config hash identifies
+the run.
+
+| stage | finding | action |
+|---|---|---|
+| 1b | repeats 1 and 4 disturbed (41.9 and 32.1 img/s; ~100 s and ~146 s stalls inside the window); cv 52 % | **re-time**: delete the two rows and `runs/stage1b_prefetch-r1-20261114-131503`, `…-r4-20261114-132359`, then `uv run python -m hpc.bench --suite stages --only resnet50/stage1b_prefetch` (~8 min). The median (117.8) and step x hold, but the cv makes 1a → 1b and 1b → 2a read as noise |
+| baseline | r4 75.6 img/s with `cpu_pct_mean` 51.8 (others ~40): some other CPU load; cv 2.9 % | optional (within the ~3 % target; would move 1a's step x 1.42 → ~1.41) |
+| 3a | cv 3.7 %: r2 ran at 5,471 MHz memory, the others at 7,001 | keep. The driver chose the clock (not interference), so a re-run could flip again. Report the split (Stage 3a) |
+| 2a r1, 4b r4 | `cpu_pct_mean` about double the other repeats; img/s −0.6 % and −1.6 % | keep (cv 0.3 % and 0.9 %; medians unaffected) |
+| others | cv 0.1–2.2 % | fine |
+
+Not run on this machine (the RTX 4060 has them): `converge`, `final_matrix`, `step1_cold`, `step2_cold`, `cpu_threads`.
+They're needed here only if the report compares the two machines on them.
+
+**Done (2026-11-21):** 1b's repeats 1 and 4 re-timed: 118.1 and 117.9 img/s, matching repeats 0, 2 and 3 (117.8–118.0).
+1b is now 117.9 img/s, cv 0.1 %, **step x 1.04 over 1a, measurable** (it read "within noise" while cv was 52 %); ×1.48
+vs baseline. 2a over 1b: 1.00 (−0.2 %), within noise, as predicted. The *Speedup* lines in `notes.md` of the 1b
+captures `nsys\20261114-1332` and `nsys\20261114-1600`, and of 2a's `nsys\20261115-1234`, are updated to match.

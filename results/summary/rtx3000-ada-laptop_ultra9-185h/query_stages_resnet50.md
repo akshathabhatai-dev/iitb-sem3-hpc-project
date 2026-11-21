@@ -1,51 +1,22 @@
 # stages: resnet50/
 
 - machine: `rtx3000-ada-laptop_ultra9-185h`
-- written: 2026-11-15 16:54
-- command: `uv run python -m tools.query_results --suite stages --config resnet50/ --cols mem_clock_median pre_mem_clock samples_per_s sm_clock_median cpu_pct_mean run_id`
+- written: 2026-11-21 09:21
+- command: `uv run python -m tools.query_results --suite stages --config resnet50/ --summary`
 
 ```
-                    config  repeat  mem_clock_median  pre_mem_clock  samples_per_s  sm_clock_median  cpu_pct_mean                               run_id  plateau_reached
-         resnet50/baseline       0              5471           7001          79.71             1455          40.1          baseline-r0-20261110-105555             True
-         resnet50/baseline       1              5471           7001          80.87             1680         41.38          baseline-r1-20261110-105838             True
-         resnet50/baseline       2              5471           7001          77.85             1365          39.4          baseline-r2-20261110-110431             True
-         resnet50/baseline       3              5471           7001          80.97             1680         42.21          baseline-r3-20261110-110651             True
-         resnet50/baseline       4              5471           7001          75.58             1620         51.79          baseline-r4-20261110-110907             True
-  resnet50/stage1a_workers       0              5471           7001          110.9             1710         8.549   stage1a_workers-r0-20261110-172622             True
-  resnet50/stage1a_workers       1              5471           7001          113.4             1800         8.944   stage1a_workers-r1-20261110-172850             True
-  resnet50/stage1a_workers       2              5471           7001          113.4             1785         8.827   stage1a_workers-r2-20261110-173111             True
-  resnet50/stage1a_workers       3              5471           7001          113.3             1785         8.841   stage1a_workers-r3-20261110-173332             True
-  resnet50/stage1a_workers       4              5471           7001          113.3             1800         9.066   stage1a_workers-r4-20261110-173558             True
- resnet50/stage1b_prefetch       0              5471           7001          117.8             1815          11.1  stage1b_prefetch-r0-20261114-131229             True
- resnet50/stage1b_prefetch       1              5471           7001          41.88             1770         13.71  stage1b_prefetch-r1-20261114-131503             True
- resnet50/stage1b_prefetch       2              5471           7001            118             1800         11.08  stage1b_prefetch-r2-20261114-131904             True
- resnet50/stage1b_prefetch       3              5471           7001          117.8             1770         11.24  stage1b_prefetch-r3-20261114-132130             True
- resnet50/stage1b_prefetch       4              5471           7001          32.12             1770         14.19  stage1b_prefetch-r4-20261114-132359             True
-resnet50/stage2a_uint8_gpu       0              5471           7001          117.8             1800         10.99 stage2a_uint8_gpu-r0-20261115-121901             True
-resnet50/stage2a_uint8_gpu       1              5471           7001          116.9             1770         19.89 stage2a_uint8_gpu-r1-20261115-122128             True
-resnet50/stage2a_uint8_gpu       2              5471           7001          117.6             1785          10.4 stage2a_uint8_gpu-r2-20261115-122401             True
-resnet50/stage2a_uint8_gpu       3              5471           7001          117.6             1815          10.2 stage2a_uint8_gpu-r3-20261115-122629             True
-resnet50/stage2a_uint8_gpu       4              5471           7001          117.7             1800         10.61 stage2a_uint8_gpu-r4-20261115-122913             True
-   resnet50/stage2b_shards       0              5471           7001          117.8             1800         9.108    stage2b_shards-r0-20261115-124557             True
-   resnet50/stage2b_shards       1              5471           7001          117.5             1785         10.78    stage2b_shards-r1-20261115-124804             True
-   resnet50/stage2b_shards       2              5471           7001          117.4             1770         9.919    stage2b_shards-r2-20261115-125029             True
-   resnet50/stage2b_shards       3              5471           7001          117.5             1770         8.799    stage2b_shards-r3-20261115-125237             True
-   resnet50/stage2b_shards       4              5471           7001          117.4             1770         11.93    stage2b_shards-r4-20261115-125443             True
-   resnet50/stage3a_nosync       0              7001           7001          144.5             1590         4.112    stage3a_nosync-r0-20261115-130319             True
-   resnet50/stage3a_nosync       1              7001           7001          142.1             1605         5.324    stage3a_nosync-r1-20261115-130535             True
-   resnet50/stage3a_nosync       2              5471           7001          131.4             1755         4.107    stage3a_nosync-r2-20261115-130752             True
-   resnet50/stage3a_nosync       3              7001           7001          138.7             1635         4.256    stage3a_nosync-r3-20261115-131006             True
-   resnet50/stage3a_nosync       4              7001           7001          142.9             1545         4.295    stage3a_nosync-r4-20261115-131221             True
-```
-
-```
-mean per config (mem_clock_median: also min / max / cv across repeats)
-                            runs  mem_clock_median  mem_clock_median_min  mem_clock_median_max  mem_clock_median_cv  pre_mem_clock  samples_per_s  sm_clock_median  cpu_pct_mean
-config                                                                                                                                                                          
-resnet50/baseline              5              5471                  5471                  5471                    0           7001             79             1560         42.98
-resnet50/stage1a_workers       5              5471                  5471                  5471                    0           7001          112.9             1776         8.846
-resnet50/stage1b_prefetch      5              5471                  5471                  5471                    0           7001          85.51             1785         12.26
-resnet50/stage2a_uint8_gpu     5              5471                  5471                  5471                    0           7001          117.5             1794         12.42
-resnet50/stage2b_shards        5              5471                  5471                  5471                    0           7001          117.5             1779         10.11
-resnet50/stage3a_nosync        5              6695                  5471                  7001               0.1022           7001          139.9             1626         4.419
+mean per config (samples_per_s: also min / max / cv across repeats)
+                                runs  samples_per_s  samples_per_s_min  samples_per_s_max  samples_per_s_cv  step_ms_p50  data_wait_frac  gpu_span_frac  achieved_tflops  sm_clock_median  power_mean_w  power_limit_mean_w  temp_max  cpu_pct_mean
+config                                                                                                                                                                                                                                             
+resnet50/baseline                  5             79              75.58              80.97           0.02891        804.7          0.2784         0.7212            1.919             1560         31.03               38.48      67.6         42.98
+resnet50/stage1a_workers           5          112.9              110.9              113.4          0.009592        567.4         0.00101         0.9988            2.741             1776         46.29               48.43        70         8.846
+resnet50/stage1b_prefetch          5          85.51              32.12                118            0.5194        543.4       0.0008265          1.002            2.077             1785         48.08               49.15        71         12.26
+resnet50/stage2a_uint8_gpu         5          117.5              116.9              117.8          0.003186        543.6        0.001418         0.9983            2.854             1794         48.22               49.37        69         12.42
+resnet50/stage2b_shards            5          117.5              117.4              117.8          0.001459        544.4        0.001367         0.9984            2.855             1779         48.33               49.76      70.2         10.11
+resnet50/stage3a_nosync            5          139.9              131.4              144.5           0.03729        459.2        0.001028         0.9999            3.398             1626         49.42               49.89        70         4.419
+resnet50/stage3b_tf32              5          181.2              178.7              188.2           0.02235        348.5        0.001296         0.9999            4.402             1479         46.79               48.98      66.4         5.264
+resnet50/stage3c_bf16              5          338.8              336.4              341.5          0.005742        187.9        0.002876         0.9998            8.228             1551         49.43               49.63      67.4         8.661
+resnet50/stage4a_channels_last     5          412.7              410.9              413.7          0.002962        153.4        0.003268         0.9999            10.02             1560         49.89               49.89      65.6         7.806
+resnet50/stage4b_compile           5          427.6              421.1              432.2          0.009481        152.1        0.003695         0.9999            10.38             1770         49.45               49.62      64.6         9.859
+resnet50/stage4c_fused_opt         5          434.6              434.2              435.3          0.001114        144.1        0.003504         0.9999            10.56             1839          49.7                49.9      66.6         8.013
 ```

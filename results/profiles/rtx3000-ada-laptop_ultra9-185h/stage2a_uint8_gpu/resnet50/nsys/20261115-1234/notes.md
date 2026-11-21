@@ -14,8 +14,8 @@
 Suite `stages` on machine `rtx3000-ada-laptop_ultra9-185h`, median samples/s over the repeats (valid timing, not a profiled run):
 
 - this stage: `resnet50/stage2a_uint8_gpu` 117.6 (5 runs, cv 0.3%)
-- previous:   `resnet50/stage1b_prefetch` 117.8 (5 runs, cv 51.9%)
-- **step x 1.00** (-0.1%): within run-to-run noise (no measurable change)
+- previous:   `resnet50/stage1b_prefetch` 117.9 (5 runs, cv 0.1%)
+- **step x 1.00** (-0.2%): within run-to-run noise (no measurable change) (updated 2026-11-21: 1b repeats 1 and 4 re-timed)
 - vs baseline: x 1.48
 
 ### Profile next to the previous stage (explains the speedup; never quote it as a speed)

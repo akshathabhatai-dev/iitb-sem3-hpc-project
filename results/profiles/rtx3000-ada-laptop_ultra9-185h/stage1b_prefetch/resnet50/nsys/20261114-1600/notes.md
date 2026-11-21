@@ -12,9 +12,9 @@
 
 Suite `stages`, median samples/s over the repeats (valid timing, not a profiled run):
 
-- this stage: `resnet50/stage1b_prefetch` 117.8 (5 runs, cv 51.9%)
+- this stage: `resnet50/stage1b_prefetch` 117.9 (5 runs, cv 0.1%)
 - previous:   `resnet50/stage1a_workers` 113.3 (5 runs, cv 1.0%)
-- **step x 1.04** (+3.9%): within run-to-run noise (no measurable change)
+- **step x 1.04** (+4.0%): measurable (updated 2026-11-21: 1b repeats 1 and 4 re-timed)
 - vs baseline: x 1.48
 
 ### Profile next to the previous stage (explains the speedup; never quote it as a speed)
