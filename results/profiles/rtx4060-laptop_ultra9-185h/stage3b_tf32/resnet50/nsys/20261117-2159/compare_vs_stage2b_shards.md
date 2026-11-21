@@ -1,0 +1,39 @@
+# stage3b_tf32 vs previous stage, resnet50 (compare)
+
+- machine: rtx4060-laptop_ultra9-185h
+- written: 2026-11-17 22:22
+- command: `tools\capture.bat -Model resnet50 -Stage stage3b_tf32 -Tool compare -Against stage2b_shards`
+
+## Before -> after
+
+### Speedup (stages suite: repeated, unprofiled runs)
+
+Suite `stages` on machine `rtx4060-laptop_ultra9-185h`, median samples/s over the repeats (valid timing, not a profiled run):
+
+- this stage: `resnet50/stage3b_tf32` 157.0 (5 runs, cv 0.4%)
+- previous:   `resnet50/stage3a_nosync` 129.7 (5 runs, cv 0.5%)
+- **step x 1.21** (+21.0%): measurable
+- vs baseline: x 2.46
+
+### Profile next to the previous stage (explains the speedup; never quote it as a speed)
+
+Previous: `stage2b_shards` (capture `20261115-2015`); this: `stage3b_tf32` (capture `20261117-2159`).
+
+| metric | stage2b_shards | stage3b_tf32 | change |
+|---|---|---|---|
+| load share (CPU: load / step), % | 0.1 | 0.1 | 0.0 pp |
+| GPU busy (kernel time / profiled time), % | 99.4 | 99.4 | 0.0 pp |
+| GPU utilisation (nsys analyze), % | 99.6 | 99.7 | +0.1 pp |
+| GPU idle gaps >= 100 ms | 0.0 | 0.0 | same |
+| cudaStreamSynchronize per step | 1.0 | 0.0 | x 0.00 |
+| kernels per step | 679.0 | 711.0 | x 1.05 |
+| H2D MB per step | 9.6 | 9.6 | x 1.00 |
+| GPU ms per step (projected) | 558.1 | 1,009.2 | x 1.81 |
+| forward ms | 162.6 | 145.1 | x 0.89 |
+| backward ms (step - fwd - opt - h2d) | 388.9 | 858.0 | x 2.21 |
+| optimizer ms | 6.6 | 6.1 | x 0.92 |
+| cuDNN convolutions ms | 352.2 | 227.8 | x 0.65 |
+| cuDNN BatchNorm ms | 92.8 | 85.5 | x 0.92 |
+| cuBLAS GEMMs ms | 20.8 | 91.7 | x 4.42 |
+
+Re-check later: `tools\capture.bat -Model resnet50 -Stage stage3b_tf32 -Tool compare`.

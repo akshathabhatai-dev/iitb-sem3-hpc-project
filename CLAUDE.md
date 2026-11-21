@@ -15,6 +15,8 @@ optimisation is a config file whose diff from its parent *is* the optimisation. 
 - After any change to a command, config or suite, and for every approved plan: `docs-sync`.
 - Explaining a profile, timeline row, kernel metric or speedup in course terms: `docs/PROFILING_CONCEPTS.md` (distilled
   from the notes PDFs in `D:\iitb\Sem3- HPC\notes`, cited by section). Read it before the PDFs; add what it lacks.
+- Defining a metric or term from the analysis PDFs (full form, what it measures, higher/lower better):
+  `docs/analysis_terms_glossary.md`. New terms go in `tools/glossary_terms.py`, then `uv run python -m tools.glossary`.
 
 ## Environment and running
 
@@ -64,9 +66,11 @@ optimisation is a config file whose diff from its parent *is* the optimisation. 
   `fp32_precision` API; never mix in legacy `allow_tf32`), autocast and the grad scaler; `hpc/env.py` does
   pre-flight, the environment fingerprint and smoke tests; `hpc/timing.py` provides NVTX ranges (named `load`,
   `h2d`, `fwd`, `bwd`, `opt`; the profiling guides rely on these names).
-- `tools/`: microbenchmarks (`mb_*`), data prep, `max_batch`, smoke and pipeline checks, `query_results`, and the
+- `tools/`: microbenchmarks (`mb_*`), data prep, `max_batch`, smoke and pipeline checks, `query_results`, `glossary`
+  (renders `glossary_terms.py` to `docs/analysis_terms_glossary.md` / `.pdf` via headless Edge), and the
   profiling launcher (`capture.ps1` -> `profile_run.py` via `venv_exec.py`). `analysis/` builds tables and plots
-  from `results/raw/<machine>/*.csv`.
+  from `results/raw/<machine>/*.csv`; `analysis/stage_figures.py` draws the same data figures for every stage's
+  analysis PDF (target stage + its measured ancestors, numbers via `analysis.tables.compute`).
 
 ## Plans
 

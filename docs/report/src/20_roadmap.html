@@ -1,0 +1,127 @@
+
+<h2 id="sec-roadmap">Optimisation roadmap: what each stage targets</h2>
+<p>Before the stage-by-stage sections, this section shows <em>where</em> in the training step each stage acts and <em>which part of the configuration</em> it changes. The ladder has two halves. Stages 1a&ndash;2b work on the <b>data</b> side (<code>[data]</code> table): the CPU, host memory and PCIe path that feeds the GPU. Stages 3a&ndash;4c work on the <b>compute</b> side (<code>[compute]</code> table): the GPU's own kernels. The <code>[run]</code> table (model, batch, learning rate, seed) and the <code>[bench]</code> table (warm-up and timing protocol) are deliberately held fixed in every stage. They are the controlled variables that make the stages comparable.</p>
+
+<figure id="fig-pipeline" class="wide">
+<svg viewBox="0 0 920 360" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI, Arial, sans-serif">
+  <defs>
+    <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#555"/></marker>
+  </defs>
+  <!-- lanes -->
+  <rect x="6" y="22" width="908" height="122" rx="8" fill="#f2f6fb" stroke="#c9d6e6"/>
+  <text x="16" y="40" font-size="12" font-weight="700" fill="#1f5fa8">HOST: CPU (6P + 8E cores) + RAM</text>
+  <rect x="6" y="186" width="908" height="122" rx="8" fill="#fbf3f1" stroke="#ead0c8"/>
+  <text x="16" y="204" font-size="12" font-weight="700" fill="#a2382d">GPU: RTX 4060 Laptop, 24 SMs, 50 W cap</text>
+  <!-- host boxes -->
+  <g font-size="11">
+    <rect x="20" y="50" width="150" height="80" rx="6" fill="#fff" stroke="#8aa4c4"/>
+    <text x="95" y="70" text-anchor="middle" font-weight="700">1. Storage</text>
+    <text x="95" y="85" text-anchor="middle" font-size="9" fill="#555">JPEG files &#8594; tar shards</text>
+    <rect x="195" y="50" width="160" height="80" rx="6" fill="#fff" stroke="#8aa4c4"/>
+    <text x="275" y="70" text-anchor="middle" font-weight="700">2. Decode + augment</text>
+    <text x="275" y="85" text-anchor="middle" font-size="9" fill="#555">PIL decode, crop, flip, (normalise)</text>
+    <rect x="380" y="50" width="160" height="80" rx="6" fill="#fff" stroke="#8aa4c4"/>
+    <text x="460" y="70" text-anchor="middle" font-weight="700">3. Host batch buffer</text>
+    <text x="460" y="85" text-anchor="middle" font-size="9" fill="#555">pageable &#8594; pinned, prefetch queue</text>
+    <rect x="745" y="50" width="160" height="80" rx="6" fill="#fff" stroke="#8aa4c4"/>
+    <text x="825" y="70" text-anchor="middle" font-weight="700">8. Host sync</text>
+    <text x="825" y="85" text-anchor="middle" font-size="9" fill="#555">loss.item(): CPU waits for GPU</text>
+  </g>
+  <!-- gpu boxes -->
+  <g font-size="11">
+    <rect x="380" y="214" width="160" height="80" rx="6" fill="#fff" stroke="#c99a8f"/>
+    <text x="460" y="234" text-anchor="middle" font-weight="700">4. H2D copy + normalise</text>
+    <text x="460" y="249" text-anchor="middle" font-size="9" fill="#555">PCIe 4.0 x8, copy engine, stream</text>
+    <rect x="20" y="214" width="110" height="80" rx="6" fill="#fff" stroke="#c99a8f"/>
+    <text x="75" y="234" text-anchor="middle" font-weight="700">5. Forward</text>
+    <text x="75" y="249" text-anchor="middle" font-size="9" fill="#555">conv, BN, ReLU, add</text>
+    <rect x="160" y="214" width="190" height="80" rx="6" fill="#fff" stroke="#c99a8f"/>
+    <text x="255" y="234" text-anchor="middle" font-weight="700">6. Backward</text>
+    <text x="255" y="249" text-anchor="middle" font-size="9" fill="#555">dgrad + wgrad conv, BN bwd, ReLU bwd</text>
+    <rect x="745" y="214" width="160" height="80" rx="6" fill="#fff" stroke="#c99a8f"/>
+    <text x="825" y="234" text-anchor="middle" font-weight="700">7. Optimizer</text>
+    <text x="825" y="249" text-anchor="middle" font-size="9" fill="#555">SGD + Nesterov, 25.6 M params</text>
+  </g>
+  <!-- arrows -->
+  <g stroke="#555" stroke-width="1.6" fill="none">
+    <path d="M170 90 H192" marker-end="url(#ar)"/>
+    <path d="M355 90 H377" marker-end="url(#ar)"/>
+    <path d="M460 130 V211" marker-end="url(#ar)"/>
+    <path d="M380 254 C 360 254, 360 300, 300 312 C 200 330, 90 330, 75 297" marker-end="url(#ar)"/>
+    <path d="M130 270 H157" marker-end="url(#ar)" stroke-dasharray="0"/>
+    <path d="M350 280 C 560 330, 700 320, 760 297" marker-end="url(#ar)"/>
+    <path d="M825 214 V133" marker-end="url(#ar)"/>
+    <path d="M745 70 C 640 30, 560 30, 545 60" marker-end="url(#ar)" stroke-dasharray="4 3"/>
+  </g>
+  <text x="470" y="170" font-size="9.5" fill="#444">PCIe</text>
+  <text x="620" y="40" font-size="9" fill="#666">next step starts after the sync</text>
+  <!-- badges: data=#2a78d6 sync=#d8578b prec=#d23f3e layout=#0f8f9c fusion=#8f5f27 -->
+  <g font-size="9.5" font-weight="700" fill="#fff" text-anchor="middle">
+    <rect x="80" y="102" width="30" height="18" rx="3" fill="#2a78d6"/><text x="95" y="115">2b</text>
+    <rect x="227" y="102" width="30" height="18" rx="3" fill="#2a78d6"/><text x="242" y="115">1a</text>
+    <rect x="261" y="102" width="30" height="18" rx="3" fill="#2a78d6"/><text x="276" y="115">2a</text>
+    <rect x="295" y="102" width="30" height="18" rx="3" fill="#2a78d6"/><text x="310" y="115">2b</text>
+    <rect x="445" y="102" width="30" height="18" rx="3" fill="#2a78d6"/><text x="460" y="115">1b</text>
+    <rect x="810" y="102" width="30" height="18" rx="3" fill="#d8578b"/><text x="825" y="115">3a</text>
+    <rect x="428" y="266" width="30" height="18" rx="3" fill="#2a78d6"/><text x="443" y="279">1b</text>
+    <rect x="462" y="266" width="30" height="18" rx="3" fill="#2a78d6"/><text x="477" y="279">2a</text>
+    <rect x="25" y="258" width="22" height="16" rx="3" fill="#d8578b"/><text x="36" y="270">3a</text>
+    <rect x="50" y="258" width="22" height="16" rx="3" fill="#d23f3e"/><text x="61" y="270">3b</text>
+    <rect x="75" y="258" width="22" height="16" rx="3" fill="#d23f3e"/><text x="86" y="270">3c</text>
+    <rect x="100" y="258" width="22" height="16" rx="3" fill="#0f8f9c"/><text x="111" y="270">4a</text>
+    <rect x="25" y="276" width="22" height="16" rx="3" fill="#8f5f27"/><text x="36" y="288">4b</text>
+    <rect x="180" y="266" width="28" height="18" rx="3" fill="#d8578b"/><text x="194" y="279">3a</text>
+    <rect x="211" y="266" width="28" height="18" rx="3" fill="#d23f3e"/><text x="225" y="279">3b</text>
+    <rect x="242" y="266" width="28" height="18" rx="3" fill="#d23f3e"/><text x="256" y="279">3c</text>
+    <rect x="273" y="266" width="28" height="18" rx="3" fill="#0f8f9c"/><text x="287" y="279">4a</text>
+    <rect x="304" y="266" width="28" height="18" rx="3" fill="#8f5f27"/><text x="318" y="279">4b</text>
+    <rect x="810" y="266" width="30" height="18" rx="3" fill="#8f5f27"/><text x="825" y="279">4c</text>
+  </g>
+  <!-- legend -->
+  <g font-size="10">
+    <rect x="20" y="336" width="14" height="12" fill="#2a78d6"/><text x="40" y="346">Data pipeline (1a, 1b, 2a, 2b)</text>
+    <rect x="215" y="336" width="14" height="12" fill="#d8578b"/><text x="235" y="346">Sync + autotuning (3a)</text>
+    <rect x="375" y="336" width="14" height="12" fill="#d23f3e"/><text x="395" y="346">Precision (3b, 3c)</text>
+    <rect x="510" y="336" width="14" height="12" fill="#0f8f9c"/><text x="530" y="346">Memory layout (4a)</text>
+    <rect x="655" y="336" width="14" height="12" fill="#8f5f27"/><text x="675" y="346">Kernel fusion (4b, 4c)</text>
+  </g>
+</svg>
+<figcaption>Where each stage acts in the training step. The host lane shows loading (storage, decode, batch buffer) and the per-step host sync. The GPU lane shows the copy and the three compute phases. A badge marks every stage that changes that part, coloured by optimisation area. 2a appears twice: it moves normalisation from the CPU decode path to the GPU copy path. 3a appears three times: it removes the host sync and lets cuDNN re-choose the forward and backward convolution algorithms.</figcaption>
+</figure>
+
+<h3 id="sec-matrix">Which configuration table each stage changes</h3>
+<table id="tab-matrix" class="small">
+<caption>The configuration ladder. Each row inherits the row above it. A bold cell with a coloured badge is the key that stage changes; plain cells are inherited. <code>[run]</code> and <code>[bench]</code> never change (grey).</caption>
+<tr><th>Stage</th><th>Area</th><th>[run]</th><th colspan="3">[data]</th><th colspan="3">[compute]</th><th>[bench]</th></tr>
+<tr><th></th><th></th><th class="small">model, batch, lr, seed</th><th class="small">workers / persistent</th><th class="small">pin / prefetch / prefetcher</th><th class="small">transfer / source</th><th class="small">sync / cudnn.benchmark</th><th class="small">precision / layout</th><th class="small">compile / fused opt.</th><th class="small">warm-up, window</th></tr>
+<tr><td>Baseline</td><td><span class="badge b-base">ref</span></td><td>R50, 64, 0.02, 0</td><td>0 / no</td><td>no / 2 / none</td><td>float_cpu / files</td><td>every step / off</td><td>fp32_ieee / NCHW</td><td>eager / foreach</td><td>&ge;45 s, 60 s</td></tr>
+<tr><td>1a workers</td><td><span class="badge b-data">data</span></td><td class="muted">=</td><td><b>8 / yes</b></td><td class="muted">=</td><td class="muted">=</td><td class="muted">=</td><td class="muted">=</td><td class="muted">=</td><td class="muted">=</td></tr>
+<tr><td>1b prefetch</td><td><span class="badge b-data">data</span></td><td class="muted">=</td><td class="muted">8 / yes</td><td><b>yes / 4 / stream</b></td><td class="muted">=</td><td class="muted">=</td><td class="muted">=</td><td class="muted">=</td><td class="muted">=</td></tr>
+<tr><td>2a uint8 GPU</td><td><span class="badge b-data">data</span></td><td class="muted">=</td><td class="muted">=</td><td class="muted">yes / 4 / stream</td><td><b>uint8_gpu</b> / files</td><td class="muted">=</td><td class="muted">=</td><td class="muted">=</td><td class="muted">=</td></tr>
+<tr><td>2b shards</td><td><span class="badge b-data">data</span></td><td class="muted">=</td><td class="muted">=</td><td class="muted">=</td><td>uint8_gpu / <b>shards</b></td><td class="muted">=</td><td class="muted">=</td><td class="muted">=</td><td class="muted">=</td></tr>
+<tr><td>3a no sync</td><td><span class="badge b-sync">sync</span></td><td class="muted">=</td><td class="muted">=</td><td class="muted">=</td><td class="muted">=</td><td><b>no / on</b></td><td class="muted">=</td><td class="muted">=</td><td class="muted">=</td></tr>
+<tr><td>3b TF32</td><td><span class="badge b-prec">precision</span></td><td class="muted">=</td><td class="muted">=</td><td class="muted">=</td><td class="muted">=</td><td class="muted">no / on</td><td><b>tf32</b> / NCHW</td><td class="muted">=</td><td class="muted">=</td></tr>
+<tr><td>3c BF16</td><td><span class="badge b-prec">precision</span></td><td class="muted">=</td><td class="muted">=</td><td class="muted">=</td><td class="muted">=</td><td class="muted">=</td><td><b>bf16</b> / NCHW</td><td class="muted">=</td><td class="muted">=</td></tr>
+<tr><td>4a channels_last</td><td><span class="badge b-layout">layout</span></td><td class="muted">=</td><td class="muted">=</td><td class="muted">=</td><td class="muted">=</td><td class="muted">=</td><td>bf16 / <b>NHWC</b></td><td class="muted">=</td><td class="muted">=</td></tr>
+<tr><td>4b compile</td><td><span class="badge b-fusion">fusion</span></td><td class="muted">=</td><td class="muted">=</td><td class="muted">=</td><td class="muted">=</td><td class="muted">=</td><td class="muted">=</td><td><b>default</b> / foreach</td><td class="muted">=</td></tr>
+<tr><td>4c fused opt.</td><td><span class="badge b-fusion">fusion</span></td><td class="muted">=</td><td class="muted">=</td><td class="muted">=</td><td class="muted">=</td><td class="muted">=</td><td class="muted">=</td><td>default / <b>fused</b></td><td class="muted">=</td></tr>
+</table>
+
+<h3 id="sec-chain">The bottleneck chain</h3>
+<p>Each stage was chosen by the same rule: find the largest remaining cost in the previous stage's profile, name its bottleneck class (input-bound, transfer-bound, synchronisation, compute-bound, memory-bound, launch/overhead), and apply the fix for that class. [[fig-chain]] summarises the chain that the following sections document in detail.</p>
+<figure id="fig-chain">
+<div class="flow">
+  <div class="st" style="border-top-color:#555"><b>Baseline <span class="x">63.8/s</span></b><span class="bn">Input-bound: JPEG decode on the training thread, GPU idle 46 %</span><span class="fx">&rarr; parallel decode</span></div>
+  <div class="st" style="border-top-color:#2a78d6"><b>1a workers <span class="x">1.55&times;</span></b><span class="bn">Transfer-bound: pageable 38.5 MB copy blocks the compute stream ~97 ms</span><span class="fx">&rarr; pinned memory + side stream</span></div>
+  <div class="st" style="border-top-color:#2a78d6"><b>1b prefetch <span class="x">1.18&times;</span></b><span class="bn">GPU-bound at the FP32 ceiling (117 img/s); loader will be too slow later</span><span class="fx">&rarr; build input headroom</span></div>
+  <div class="st" style="border-top-color:#2a78d6"><b>2a uint8 / 2b shards <span class="x">1.01 / 1.00&times;</span></b><span class="bn">Still GPU-bound; supply 1,222 &rarr; 4,608 img/s, CPU/img &minus;37 %</span><span class="fx">&rarr; make GPU work faster</span></div>
+  <div class="st" style="border-top-color:#d8578b"><b>3a no sync + autotune <span class="x">1.10&times;</span></b><span class="bn">Heuristic FP32 conv algorithms; 1 ms sync gap per step</span><span class="fx">&rarr; Tensor Cores idle: TF32</span></div>
+  <div class="st" style="border-top-color:#d23f3e"><b>3b TF32 <span class="x">1.21&times;</span></b><span class="bn">Tensor math near roof; half the step memory-bound at 4 B/value</span><span class="fx">&rarr; BF16: half the bytes, 2&times; peak</span></div>
+  <div class="st" style="border-top-color:#d23f3e"><b>3c BF16 <span class="x">1.75&times;</span></b><span class="bn">219 NCHW&harr;NHWC transposes per step; BN ALU-bound</span><span class="fx">&rarr; channels_last</span></div>
+  <div class="st" style="border-top-color:#0f8f9c"><b>4a channels_last <span class="x">1.19&times;</span></b><span class="bn">BN + elementwise = 52 % of GPU time in 699 separate passes</span><span class="fx">&rarr; fuse with torch.compile</span></div>
+  <div class="st" style="border-top-color:#8f5f27"><b>4b torch.compile <span class="x">1.07&times;</span></b><span class="bn">Eager optimizer: 5 multi-tensor launches, 6.1 ms</span><span class="fx">&rarr; fused SGD</span></div>
+  <div class="st" style="border-top-color:#8f5f27"><b>4c fused SGD <span class="x">1.02&times;</span></b><span class="bn">Compute-bound: Tensor Core convs near roof + BN two-pass minimum, at 50 W cap</span><span class="fx">&rarr; evaluation, not another rung</span></div>
+  <div class="st" style="border-top-color:#1a8f4c; grid-column: span 2"><b>Final = 4c <span class="x">358 img/s, 5.61&times;</span></b><span class="bn">99.7 % of the step is GPU compute; GPU power-capped 100 % of the time</span><span class="fx">5 epochs: 88 &rarr; 18 min; 4.0&times; less energy per image</span></div>
+</div>
+<figcaption>The bottleneck chain: for each stage, its measured step speedup (top right), the bottleneck its profile revealed (red) and the fix that became the next stage (green).</figcaption>
+</figure>

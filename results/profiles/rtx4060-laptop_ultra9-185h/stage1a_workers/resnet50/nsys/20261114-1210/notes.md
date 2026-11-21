@@ -4,7 +4,7 @@
 - pre-flight: passed (tools/profile_run.py refuses to start otherwise)
 - cache: warm (tools.warm_cache ran just before)
 - command: `tools\capture.bat -Model resnet50 -Stage stage1a_workers -Tool nsys`
-- saw: TODO (one or two sentences from the GUI; see the guide's walkthrough)
+- saw: The `load` gap is gone: `load` is now ~0.5 ms (`load_gap.png`), just picking up a batch the workers already decoded. What remains between steps is a ~50 ms synchronous pageable H2D copy: Memcpy HtoD on the default stream with SMs Active at 0, and `cudaMemcpy` then `cudaStreamSynchronize` on the CPU (`memcpy_h2d.png`). That copy is stage 1b's target. GPU busy 66 → 89 %; the kernels are unchanged
 
 ## Numbers (profiled run: shares and counts only, never speeds)
 
@@ -37,6 +37,7 @@
 
 ## Screenshots
 
-- [ ] `timeline_2steps.png`
-- [ ] the stage view from guide section 6 (baseline: `load_gap.png`)
-- [ ] `kernels_top10.png`
+- [x] [`timeline_2steps.png`](timeline_2steps.png): two ~600 ms steps; between them a ~55 ms Memcpy HtoD with the SMs idle, no `load` gap any more
+- [x] [`load_gap.png`](load_gap.png) (stage view): one `load` range is 0.49 ms; nothing to see on the GPU
+- [x] [`memcpy_h2d.png`](memcpy_h2d.png): GPU Active expanded: the copy runs on Async Copy Engine 1 while GR Active / SMs Active are 0, so copy and compute are serialised
+- [x] [`kernels_top10.png`](kernels_top10.png): same as the baseline (`wgrad_alg0_engine` 10.0 %, `dgrad_engine` 8.7 %): 1a changes no kernel

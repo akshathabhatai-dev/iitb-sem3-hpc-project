@@ -448,7 +448,9 @@ prefetching; it did not lower the GPU's power limit.
 Step 549.6 − GPU 543.0 = 6.6 ms per step (1.2 %): the slit between steps, after `loss.item()` and before the next
 step's first kernel. That is stage 3a's target: at most 549.6 / 543.0 = 1.012×, so expect "within noise" there.
 *(Wrong attribution, found 2026-11-14: ~6 ms of it was the serialised copy, ~1 ms the slit. After the fix 3a's
-ceiling is ~1.002×.)*
+ceiling is ~1.002×.)* *(Measured 2026-11-16: 3a gave 1.10×. The sync part did match ~1.002× (about 0.9 ms per step); the
+rest is 3a's other change, `cudnn.benchmark`, which swapped the backward convolution algorithms. This bound covered only
+the slit, not the kernels.)*
 
 ### Next
 

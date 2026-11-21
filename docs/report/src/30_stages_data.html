@@ -1,0 +1,249 @@
+
+<!-- ============================== BASELINE ============================== -->
+<h2 id="sec-base">Baseline: the naive training loop</h2>
+<div class="card">
+<table>
+<tr><td>Focus area</td><td><span class="badge b-base">reference</span> No optimisation: the configuration every speedup is measured against (<code>configs/resnet50/baseline.toml</code>, frozen).</td></tr>
+<tr><td>Configuration</td><td>Loading in the training process (<code>num_workers = 0</code>), pageable memory, float32 normalised on the CPU, per-file JPEGs; FP32 (TF32 explicitly off), NCHW, eager, heuristic cuDNN algorithms, <code>loss.item()</code> every step, foreach SGD.</td></tr>
+<tr><td>Expectation</td><td>Input-bound: the GPU should idle while the main thread decodes 64 JPEGs per step.</td></tr>
+<tr><td>Result</td><td><b>63.8 img/s</b> (62.0&ndash;67.3, CV 3.3 %). Step p50 1002 ms, of which 466 ms (46.5 %) is waiting for data.</td></tr>
+</table>
+</div>
+
+<h3 id="sec-base-time">Timing result</h3>
+<table id="tab-base">
+<caption>Baseline timing (stages suite, median of 5 runs) and side metrics</caption>
+<tr><th>Metric</th><th class="n">Value</th><th>Metric</th><th class="n">Value</th></tr>
+<tr><td>Throughput (min&ndash;max)</td><td class="n">63.8 img/s (62.0&ndash;67.3)</td><td>Mean board power / SM clock</td><td class="n">35.4 W / 2055 MHz</td></tr>
+<tr><td>Step p50 / p95</td><td class="n">1002.4 / 1088.3 ms</td><td>Share of time power-capped</td><td class="n">56 %</td></tr>
+<tr><td>Data wait per step</td><td class="n">466.1 ms (46.5 %)</td><td>CPU per image (trainer + workers)</td><td class="n">159.5 core-ms</td></tr>
+<tr><td>Forward / backward / optimizer</td><td class="n">153.1 / 371.7 / 6.3 ms</td><td>Achieved FLOP rate</td><td class="n">1.55 TFLOPS (26 % of FP32)</td></tr>
+<tr><td>H2D copy (pageable)</td><td class="n">38.5 MB in 4.1 ms</td><td>Full-test accuracy, 5 epochs</td><td class="n">76.70 % in 88 min</td></tr>
+</table>
+<p>Note the clock: because the GPU idles for almost half the step, it is power-capped only 56 % of the time and runs at a higher median clock (2055 MHz) than any later stage. This is why later stages' forward and backward phases are slightly <em>slower</em> per kernel even though the kernels are identical.</p>
+
+<h3 id="sec-base-prof">Profile evidence: the GPU waits for the CPU</h3>
+<figure id="fig-base-tl">
+<img src="../../results/profiles/rtx4060-laptop_ultra9-185h/baseline/resnet50/nsys/20261027-2228/timeline_2steps.png">
+<figcaption>Baseline, Nsight Systems, two steps (capture 20261027-2228). Top: GPU metrics; middle: CUDA HW kernel and memory rows with GPU-projected NVTX ranges; bottom: the main thread's NVTX ranges and CUDA API calls. Each ~820 ms step opens with a ~272 ms <code>load</code> range during which every GPU row is empty, followed by ~546 ms of kernels while the CPU blocks in <code>cudaStreamSynchronize</code>.</figcaption>
+</figure>
+<figure id="fig-base-gap">
+<img src="../../results/profiles/rtx4060-laptop_ultra9-185h/baseline/resnet50/nsys/20261027-2228/load_gap.png">
+<figcaption>Baseline, zoom into one <code>load</code> range (273 ms). SMs Active, SM Warp Occupancy and the kernel rows are empty for the whole range; only sparse DRAM and PCIe ticks remain. GPU Active shows orange (an engine is nominally active) but no SM has work. The kernels resume only at the right edge, where the next <code>h2d</code> and <code>fwd</code> ranges start.</figcaption>
+</figure>
+<table id="tab-base-ss">
+<caption>Reading the baseline screenshots ([[fig-base-tl]] and [[fig-base-gap]])</caption>
+<tr><th>What to look at</th><th>What the screenshot shows</th><th>Meaning</th></tr>
+<tr><td>CPU NVTX row (bottom)</td><td><code>step</code> 820.7 / 817.8 ms, each starting with <code>load</code> 273.2 / 270.8 ms</td><td>A third of every profiled step is the main thread decoding images</td></tr>
+<tr><td>SMs Active, Compute in Flight</td><td>White (0 %) under every <code>load</code>; solid pink during the rest of the step</td><td>The GPU is idle exactly while the CPU loads: the two never overlap</td></tr>
+<tr><td>CUDA API row</td><td>A burst of short launches, then one long green <code>cudaStreamSynchronize</code> per step</td><td>After launching the step the CPU waits for the GPU; then the GPU waits for the CPU. Fully serial</td></tr>
+<tr><td>Default stream 7 label</td><td>99.3 % of GPU activity on one stream: 99.2 % kernels, 0.8 % memory</td><td>The 38.5 MB copy is small (4.1 ms) and not yet a problem</td></tr>
+<tr><td>GPU-projected <code>fwd</code></td><td>157.1 / 156.9 ms</td><td>The forward cost of the model itself in FP32</td></tr>
+</table>
+<figure id="fig-base-k">
+<img src="../../results/profiles/rtx4060-laptop_ultra9-185h/baseline/resnet50/nsys/20261027-2228/kernels_top10.png">
+<figcaption>Baseline, Stats System View &rarr; CUDA GPU Kernel Summary over 20 profiled steps (Instances &divide; 20 = launches per step). The top kernels are FP32 cuDNN backward kernels chosen by heuristics: <code>wgrad_alg0_engine</code> 10.0 % (15 per step), <code>dgrad_engine</code> 8.7 % (20 per step), then <code>scudnn_128x128_relu_small</code> 8.5 % and the element-wise residual add <code>CUDAFunctor_add</code> 7.3 %.</figcaption>
+</figure>
+<p><b>Profile counters</b> (20 profiled steps): load share 33 %, GPU busy 66 %, 19 GPU idle gaps of at least 100 ms (one per step), 3 <code>cudaStreamSynchronize</code> per step (<code>loss.item()</code> and the pageable copies), 676 kernels per step, cuDNN convolutions 341 ms per step (62 % of GPU time). The profile's load share (33 %, NVTX ranges over 20 profiled steps) and the suite's data-wait share (46 %, CUDA-event phases over the 60 s timed window) are measured differently, but both say the same thing: a third to a half of every step is spent waiting for data.</p>
+
+<h3 id="sec-base-cpu">Why decoding is slow: the per-image CPU cost</h3>
+<figure id="fig-decode" class="half">
+<img src="../../results/figures/rtx4060-laptop_ultra9-185h/stages_resnet50_baseline/12_decode_cost.png" class="noborder">
+<figcaption>Per-image CPU cost of each input-pipeline step on one core, full-size Food-101 JPEGs (<code>machine_decode.csv</code>). Reading a cached file costs 0.07 ms. PIL decode costs 1.29 ms, and decode plus the full float32 transform 3.5 ms per image. 64 images &times; 3.5 ms &asymp; 224 ms, which with collation explains the ~272 ms <code>load</code> range per step.</figcaption>
+</figure>
+
+<h3 id="sec-base-ncu">Nsight Compute: what the FP32 kernels look like</h3>
+<table id="tab-base-ncu">
+<caption>Baseline Nsight Compute, top kernels (capture 20261112-2212; clocks locked at 1.62 GHz, so percentages only)</caption>
+<tr><th>Kernel</th><th class="n">SM %</th><th class="n">Memory %</th><th class="n">Tensor %</th><th class="n">FMA %</th><th class="n">Occupancy %</th><th>Verdict</th></tr>
+<tr><td><code>wgrad_alg0_engine</code> (weight gradient)</td><td class="n">53.0</td><td class="n">52.9</td><td class="n">0</td><td class="n">42.3</td><td class="n">32.9</td><td>Latency issue; 39 % of FP32 peak at 168 FLOP/byte</td></tr>
+<tr><td><code>CUDAFunctor_add</code> (residual add)</td><td class="n">6.9</td><td class="n">91.7</td><td class="n">0</td><td class="n">1.2</td><td class="n">83.5</td><td>DRAM-bound (91.7 % DRAM)</td></tr>
+<tr><td><code>dgrad_engine</code> (data gradient)</td><td class="n">70.8</td><td class="n">80.1</td><td class="n">0</td><td class="n">51.8</td><td class="n">38.4</td><td>Balanced, both units busy</td></tr>
+<tr><td><code>scudnn_128x64_relu_xregs_large</code> (conv1 fwd)</td><td class="n">73.3</td><td class="n">55.5</td><td class="n">0</td><td class="n">52.5</td><td class="n">24.8</td><td>FP32 compute; 52 % of FP32 peak</td></tr>
+</table>
+<figure id="fig-base-ncu">
+<div class="pair"><img src="../../results/profiles/rtx4060-laptop_ultra9-185h/baseline/resnet50/ncu/20261112-2212/wgrad_alg0_engine/Rooflines%20Overview-with%20value.png"><img src="../../results/profiles/rtx4060-laptop_ultra9-185h/baseline/resnet50/ncu/20261112-2212/CUDAFunctor_add/GPU%20Throughput%20Chart.png"></div>
+<figcaption>Baseline Nsight Compute. Left: <code>wgrad_alg0_engine</code> roofline with the achieved-value tooltip. 167.9 FLOP/byte and 3.9 TFLOP/s put it right of the ridge (compute side) but well below the FP32 roof, and ncu flags a "Latency Issue" (neither unit above 60 %): too few ready warps, not DRAM. Right: <code>CUDAFunctor_add</code> speed of light, memory 91.7 % vs compute 6.9 %, the textbook memory-bound kernel. Both run on the FP32 CUDA cores: the Tensor pipe is 0 % in every baseline kernel.</figcaption>
+</figure>
+
+<div class="card take"><b class="k">Takeaway</b>The baseline is <b>input-bound</b>. The training thread decodes JPEGs serially, so the GPU idles for 46 % of every step, and the CPU then idles while the GPU computes. The GPU work itself (~546 ms of FP32 kernels, Tensor Cores unused) is a second, later problem. The GPU-only ceiling of 117.1 img/s shows the input pipeline alone costs 45 % of the attainable speed.</div>
+<div class="card next"><b class="k">Next step &rarr; Stage 1a</b>Move decoding off the training thread into parallel DataLoader worker processes, so loading overlaps with GPU compute. Expected: the 466 ms data wait disappears, giving up to 1/(1 &minus; 0.465) = 1.87&times; by Amdahl.</div>
+
+<!-- ============================== 1a ============================== -->
+<h2 id="sec-s1a">Stage 1a: parallel DataLoader workers</h2>
+<div class="card">
+<table>
+<tr><td>Focus area</td><td><span class="badge b-data">data pipeline</span> CPU decode path (box 2 in [[fig-pipeline]]).</td></tr>
+<tr><td>Change</td><td><code>[data] num_workers = 8</code>, <code>persistent_workers = true</code> (Windows spawns workers; persistent workers avoid a 27 s re-spawn per epoch).</td></tr>
+<tr><td>Why 8 workers</td><td>A loader-only sweep: 8 workers is the end of the efficient part of the curve (62&ndash;68 % parallel efficiency) and leaves margin for later, faster stages. Beyond 8, workers land on E-cores ([[fig-workers]]).</td></tr>
+<tr><td>Result</td><td><b>99.1 img/s, step &times;1.55</b> (measurable), 1.55&times; over baseline; CV 7.2 %.</td></tr>
+</table>
+</div>
+<h3 id="sec-s1a-time">Timing result</h3>
+<table id="tab-s1a">
+<caption>Stage 1a vs baseline (stages suite, medians of 5 runs)</caption>
+<tr><th>Metric</th><th class="n">Baseline</th><th class="n">1a</th><th>Change</th></tr>
+<tr><td>Throughput</td><td class="n">63.8 img/s</td><td class="n">99.1 img/s</td><td>&times;1.55 (90.1&ndash;109.0)</td></tr>
+<tr><td>Data wait per step</td><td class="n">466.1 ms</td><td class="n">0.9 ms</td><td>&minus;465.2 ms</td></tr>
+<tr><td>H2D copy on the compute stream</td><td class="n">5.5 ms</td><td class="n">97.7 ms</td><td><b>+92.1 ms</b></td></tr>
+<tr><td>Forward / backward</td><td class="n">153.1 / 371.7 ms</td><td class="n">155.0 / 372.8 ms</td><td>unchanged</td></tr>
+<tr><td>Power / clock / power-capped</td><td class="n">35.4 W / 2055 MHz / 56 %</td><td class="n">45.9 W / 1710 MHz / 94 %</td><td>GPU now busy enough to hit the cap</td></tr>
+<tr><td>CPU per image</td><td class="n">159.5 core-ms</td><td class="n">18.7 core-ms</td><td>&minus;88 % (no spin-waiting main thread decode)</td></tr>
+<tr><td>Run-to-run CV</td><td class="n">3.3 %</td><td class="n">7.2 %</td><td>largest of the ladder: the copy time varies with CPU load</td></tr>
+</table>
+<p><b>Amdahl check.</b> Removing the data wait alone predicts 1.865&times; (<i>p</i> = 0.465). The measured 1.553&times; is lower because another phase got <em>slower</em> by 104.8 ms per step. The pageable host-to-device copy, 5.5 ms in the baseline, now takes ~98 ms. Removing one bottleneck exposed the next.</p>
+
+<h3 id="sec-s1a-prof">Profile evidence: the decode gap becomes a copy gap</h3>
+<figure id="fig-s1a-tl">
+<img src="../../results/profiles/rtx4060-laptop_ultra9-185h/stage1a_workers/resnet50/nsys/20261114-1210/timeline_2steps.png">
+<figcaption>Stage 1a, two steps (capture 20261114-1210). The <code>load</code> range has shrunk to ~1 ms. The one remaining GPU gap per step (~55 ms) lines up with a green Memcpy HtoD block on the default stream (8.8 % of its time). On the CPU, a red <code>cudaMemcpy</code> precedes each long <code>cudaStreamSynchronize</code>.</figcaption>
+</figure>
+<figure id="fig-s1a-copy">
+<img src="../../results/profiles/rtx4060-laptop_ultra9-185h/stage1a_workers/resnet50/nsys/20261114-1210/memcpy_h2d.png">
+<figcaption>Stage 1a with GPU Active expanded into its engines. During each copy only Async Copy Engine 1 is active (grey/olive), while GR Active, Compute in Flight and SMs Active are white. The copy and the kernels never overlap. PCIe RX stays low (~0.8 GB/s) during the copy, so the link is not the limit.</figcaption>
+</figure>
+<table id="tab-s1a-ss">
+<caption>Reading the baseline and 1a timelines side by side ([[fig-base-tl]] and [[fig-s1a-tl]])</caption>
+<tr><th>What to look at</th><th>Baseline</th><th>Stage 1a</th><th>Meaning</th></tr>
+<tr><td>CPU NVTX row</td><td><code>step</code> 820 ms, <code>load</code> 273 ms</td><td><code>step</code> 594 / 608 ms, <code>load</code> 0.49 ms, <code>h2d</code> 46&ndash;59 ms</td><td>Decoding moved to the workers; a new CPU-side cost (the copy) became visible</td></tr>
+<tr><td>White gaps in SMs Active</td><td>~270 ms per step, under <code>load</code></td><td>~50&ndash;60 ms per step, under the green Memcpy</td><td>The idle time shrank ~5&times; and changed cause</td></tr>
+<tr><td>GPU Active during the gap</td><td>Orange, but no SM work</td><td>Olive/grey: only a copy engine runs</td><td>In 1a the GPU is busy copying, not computing</td></tr>
+<tr><td>Default stream label</td><td>99.2 % kernels, 0.8 % memory</td><td>91.2 % kernels, 8.8 % memory</td><td>The copy now takes ~9 % of the compute stream</td></tr>
+<tr><td>CUDA API row</td><td>Launches, then <code>cudaStreamSynchronize</code></td><td>Red <code>cudaMemcpy</code> + green sync</td><td>The copy is a blocking call on the training thread</td></tr>
+<tr><td>GPU-projected <code>fwd</code>; kernel summary</td><td>157 ms; <code>wgrad_alg0</code> 10.0 %</td><td>156 ms; identical top-10 (<code>wgrad_alg0</code> 10.0 %, <code>dgrad</code> 8.7 %)</td><td>The model's GPU work is unchanged; only the gaps differ</td></tr>
+</table>
+<p><b>Why the copy became 20&times; slower.</b> A pageable copy is first staged by the CPU through a pinned driver buffer. In the baseline the main thread was otherwise idle during the copy. In 1a, eight worker processes compete for the same CPU cores and memory bandwidth, so the staging is slow and variable (51 ms in the profile, 98 ms in the timed runs, and the 7.2 % CV). Profile counters: load share 33 % &rarr; 0 %, GPU busy 66 % &rarr; 89 %, idle gaps &ge;100 ms 19 &rarr; 0, syncs per step still 3.</p>
+<figure id="fig-workers">
+<img src="../../results/figures/rtx4060-laptop_ultra9-185h/data_worker_choice.png">
+<figcaption>Choosing the DataLoader worker count from the loader-only sweep (<code>loader_supply.csv</code>, no GPU work). Supply &divide; GPU demand, parallel efficiency, gain per added worker and CPU cost per image against workers. At 8 workers the per-file float pipeline supplies 1,222 img/s (10.4&times; the FP32 demand) at 62 % efficiency. Past 8, each worker adds fewer images per second and more CPU per image.</figcaption>
+</figure>
+<div class="card take"><b class="k">Takeaway</b>Parallel decoding removed the input bottleneck completely (data wait 466 &rarr; 0.9 ms) and gave the largest data-side gain of the ladder, 1.55&times;. But the pageable 38.5 MB copy now runs <b>serialised</b> on the compute stream and takes ~98 ms per step, competing with the workers for the CPU. The step is now <b>transfer-bound</b> at the step boundary.</div>
+<div class="card next"><b class="k">Next step &rarr; Stage 1b</b>Pin the batch memory so the DMA engine reads it directly at full PCIe speed, and copy batch <i>i+1</i> on a side CUDA stream while batch <i>i</i> computes, hiding the copy behind compute. Expected: the 98 ms copy phase disappears from the step, up to 1/(1 &minus; 0.171) = 1.21&times;.</div>
+
+<!-- ============================== 1b ============================== -->
+<h2 id="sec-s1b">Stage 1b: pinned memory and a side-stream prefetcher</h2>
+<div class="card">
+<table>
+<tr><td>Focus area</td><td><span class="badge b-data">data pipeline</span> Host batch buffer and H2D copy (boxes 3 and 4 in [[fig-pipeline]]).</td></tr>
+<tr><td>Change</td><td><code>[data] pin_memory = true</code>, <code>prefetch_factor = 4</code> (32 batches in flight across 8 workers), <code>prefetcher = "stream"</code>: a <code>StreamPrefetcher</code> issues the copy of the next batch on a second CUDA stream, and the compute stream waits on it only when it needs that batch.</td></tr>
+<tr><td>Result</td><td><b>117.0 img/s, step &times;1.18</b> (measurable), 1.83&times; over baseline; CV 0.7 %. This equals the 117.1 img/s GPU-only ceiling.</td></tr>
+</table>
+</div>
+<h3 id="sec-s1b-time">Timing result</h3>
+<table id="tab-s1b">
+<caption>Stage 1b vs 1a (stages suite)</caption>
+<tr><th>Metric</th><th class="n">1a</th><th class="n">1b</th><th>Change</th></tr>
+<tr><td>Throughput</td><td class="n">99.1 img/s</td><td class="n">117.0 img/s</td><td>&times;1.18 (116.0&ndash;118.0)</td></tr>
+<tr><td>H2D copy on the compute stream</td><td class="n">97.7 ms</td><td class="n">0.0 ms</td><td>&minus;97.6 ms: fully hidden</td></tr>
+<tr><td>Forward / backward</td><td class="n">155.0 / 372.8 ms</td><td class="n">157.6 / 380.0 ms</td><td>+2.6 / +7.2 ms (lower clock, see below)</td></tr>
+<tr><td>Power / clock / capped</td><td class="n">45.9 W / 1710 MHz / 94 %</td><td class="n">49.8 W / 1650 MHz / 100 %</td><td>GPU now at its power cap all the time</td></tr>
+<tr><td>H2D per step (nsys)</td><td class="n">38.5 MB in 51.1 ms</td><td class="n">38.5 MB in 3.8 ms</td><td>~10 GB/s, pinned, on Async Copy Engine 1</td></tr>
+<tr><td>Syncs per step / GPU busy</td><td class="n">3 / 89.3 %</td><td class="n">1 / 99.3 %</td><td>only <code>loss.item()</code> remains</td></tr>
+<tr><td>CPU per image / CV</td><td class="n">18.7 core-ms / 7.2 %</td><td class="n">16.4 core-ms / 0.7 %</td><td>stable runs again</td></tr>
+</table>
+<p>Forward and backward got <em>slightly slower</em> although the kernels are identical. From 1b on, the GPU is busy all the time and therefore power-capped 100 % of the time, so its clock falls from ~1710 to 1650 MHz. A fully busy power-capped GPU runs each kernel a little slower. Throughput still rises because the idle time is gone.</p>
+
+<h3 id="sec-s1b-prof">Profile evidence: the copy overlaps compute</h3>
+<figure id="fig-s1b-tl">
+<img src="../../results/profiles/rtx4060-laptop_ultra9-185h/stage1b_prefetch/resnet50/nsys/20261114-214046/timeline_2steps.png">
+<figcaption>Stage 1b, two ~590 ms steps (capture 20261114-214046). GPU Active, GR Active, Compute in Flight and SMs Active are continuous across the step boundaries, with only a thin line where a step ends. Async Copy Engine 0 is busy throughout (orange), Async Copy Engine 1 shows a short tick at each boundary (the batch copy), and the main thread has one <code>cudaStreamSynchronize</code> per step.</figcaption>
+</figure>
+<figure id="fig-s1b-copy">
+<img src="../../results/profiles/rtx4060-laptop_ultra9-185h/stage1b_prefetch/resnet50/nsys/20261114-214046/memcpy_h2d.png">
+<figcaption>Stage 1b, zoom on one step boundary (~22 ms wide). The green Memcpy HtoD (~6.4 ms in this step, 3.8 ms on average) lies inside the NVTX <code>load</code> range on Async Copy Engine 1. GR Active and SMs Active are back to 100 % after a ~1.7 ms gap, while the copy continues underneath the first forward kernels (<code>scudnn_128x64</code>, <code>bn_fw_tr_1C11</code>). PCIe RX is solid red: the link is saturated by the pinned copy. The gap is the CPU's <code>loss.item()</code> round trip and the launch of the next step.</figcaption>
+</figure>
+<table id="tab-s1b-ss">
+<caption>Reading the copy in 1a and 1b side by side ([[fig-s1a-copy]] and [[fig-s1b-copy]])</caption>
+<tr><th>What to look at</th><th>1a</th><th>1b</th><th>Meaning</th></tr>
+<tr><td>Which row holds the copy</td><td>Default stream 7, the same row as the kernels</td><td>Its own Memory row; kernels continue on stream 7</td><td>Copy and compute are on different streams</td></tr>
+<tr><td>Kernels during the copy</td><td>None: SMs Active is white</td><td>conv1 forward and BatchNorm forward run under it</td><td><b>Overlap</b>: the copy costs no GPU time</td></tr>
+<tr><td>Copy length</td><td>46&ndash;59 ms</td><td>~6.4 ms in this step; 3.8 ms mean</td><td>Pinned memory: DMA reads host memory directly</td></tr>
+<tr><td>PCIe RX row</td><td>Low and grey (~0.8 GB/s)</td><td>Solid red (~10 GB/s)</td><td>The link is now the copy's only limit</td></tr>
+<tr><td>CUDA API row</td><td>Red blocking <code>cudaMemcpy</code></td><td>No red block; launches resume right after the sync</td><td>The training thread no longer waits for the copy</td></tr>
+<tr><td>Gap in GR Active at the boundary</td><td>The whole copy (~55 ms)</td><td>~1.7 ms</td><td>What is left is the per-step sync, stage 3a's target</td></tr>
+</table>
+<p><b>Why the timeline check matters.</b> Overlap is easy to get wrong in code and invisible in a throughput number. An early version of <code>StreamPrefetcher</code> made the compute stream wait for the copy stream <em>before</em> queuing the next copy, and a timing event queued behind the upload. The copy then still ran serialised inside a GPU gap even though it was on a side stream. The fix (wait after queuing, the order NVIDIA Apex uses) was verified with exactly the view in [[fig-s1b-copy]]: the copy must lie <em>under</em> running kernels, not inside a gap. The stage was then re-timed.</p>
+<div class="card take"><b class="k">Takeaway</b>The input pipeline is now completely hidden. 117.0 img/s equals the throughput of the FP32 model fed by a batch already on the GPU, so <b>the GPU is the bottleneck</b>. GPU busy 99.3 %, one sync per step, run-to-run CV 0.7 %. Any further data-side change cannot raise the speed at FP32. It can only reduce cost or add headroom for later.</div>
+<div class="card next"><b class="k">Next step &rarr; Stage 2a</b>The compute stages are expected to make the GPU ~4&times; faster (to ~450 img/s), and the per-file float loader supplies only 1,222 img/s with 8 workers at 16.4 core-ms per image. Build headroom: ship uint8 pixels (4&times; fewer PCIe bytes) and normalise on the GPU, removing ~1.3 ms of CPU work per image. Expected: same speed, less CPU and PCIe.</div>
+
+<!-- ============================== 2a ============================== -->
+<h2 id="sec-s2a">Stage 2a: uint8 transfer, normalisation on the GPU</h2>
+<div class="card">
+<table>
+<tr><td>Focus area</td><td><span class="badge b-data">data pipeline</span> CPU transform and H2D bytes (boxes 2 and 4 in [[fig-pipeline]]).</td></tr>
+<tr><td>Change</td><td><code>[data] transfer = "uint8_gpu"</code>: workers return uint8 tensors; <code>ToDevice</code> copies them and casts + normalises on the GPU.</td></tr>
+<tr><td>Result</td><td><b>117.8 img/s, step &times;1.01: within noise</b> (as expected); CPU per image &minus;30 %, H2D bytes &divide;4, loader supply &times;1.7.</td></tr>
+</table>
+</div>
+<table id="tab-s2a">
+<caption>Stage 2a vs 1b</caption>
+<tr><th>Metric</th><th class="n">1b</th><th class="n">2a</th><th>Change</th></tr>
+<tr><td>Throughput (CV)</td><td class="n">117.0 img/s (0.7 %)</td><td class="n">117.8 img/s (0.2 %)</td><td>&times;1.007, flagged as noise</td></tr>
+<tr><td>H2D per step (nsys)</td><td class="n">38.5 MB in 3.8 ms</td><td class="n">9.6 MB in 1.0 ms</td><td>&divide;4 bytes, still overlapped</td></tr>
+<tr><td>CPU per image</td><td class="n">16.4 core-ms</td><td class="n">11.5 core-ms</td><td>&minus;30 %</td></tr>
+<tr><td>Loader-only supply at 8 workers</td><td class="n">1,222 img/s</td><td class="n">2,103 img/s</td><td>&times;1.72</td></tr>
+<tr><td>Kernels per step</td><td class="n">676</td><td class="n">679</td><td>+3: cast + normalise on the side stream (~1.1 ms)</td></tr>
+<tr><td>Forward / backward</td><td class="n">157.6 / 380.0 ms</td><td class="n">157.4 / 377.8 ms</td><td>unchanged</td></tr>
+</table>
+<figure id="fig-s2a-copy">
+<img src="../../results/profiles/rtx4060-laptop_ultra9-185h/stage2a_uint8_gpu/resnet50/nsys/20261115-1506/memcpy_h2d.png">
+<figcaption>Stage 2a, the same step-boundary view as [[fig-s1b-copy]] (~15 ms wide). The Memcpy HtoD block is now ~1 ms (9.6 MB) instead of ~6.4 ms. It is still on Async Copy Engine 1 inside the <code>load</code> range and still overlaps the first forward kernels (<code>scudnn_128x64_relu_xregs</code>). The GR Active gap at the boundary is ~1.3 ms, and the PCIe RX spike is short.</figcaption>
+</figure>
+<table id="tab-s2a-ss">
+<caption>Reading the step boundary in 1b and 2a side by side ([[fig-s1b-copy]] and [[fig-s2a-copy]])</caption>
+<tr><th>What to look at</th><th>1b</th><th>2a</th><th>Meaning</th></tr>
+<tr><td>Memcpy HtoD length</td><td>~6.4 ms (3.8 ms mean)</td><td>~1.0 ms</td><td>4&times; fewer bytes at the same ~10 GB/s</td></tr>
+<tr><td>PCIe RX row</td><td>Solid red for the whole copy</td><td>A short red spike</td><td>The link is busy for a quarter of the time</td></tr>
+<tr><td>Kernels under the copy</td><td>conv1 + BN forward</td><td>conv1 starts ~0.5 ms after the copy begins</td><td>Still fully overlapped</td></tr>
+<tr><td>GR Active gap at the boundary</td><td>~1.7 ms</td><td>~1.3 ms</td><td>Unchanged in nature: the per-step sync</td></tr>
+<tr><td>Kernel summary</td><td><code>wgrad_alg0</code> 10.0 %, <code>dgrad</code> 8.8 %</td><td>identical (10.0 %, 8.8 %, <code>scudnn</code> 8.7 %)</td><td>The model's work is untouched</td></tr>
+</table>
+<figure id="fig-h2d-all" class="half">
+<img src="../../results/figures/rtx4060-laptop_ultra9-185h/stages_resnet50_stage4c_fused_opt/04_h2d_copy.png" class="noborder">
+<figcaption>Host-to-device bytes and copy time per profiled step for every stage (hatched = on the side stream, overlapped with compute). Baseline: 38.5 MB in 4.1 ms (pageable, blocking). 1a: 38.5 MB in 51.1 ms (pageable, contended). 1b: 38.5 MB in 3.8 ms (pinned, overlapped). From 2a on: 9.6 MB in ~1 ms.</figcaption>
+</figure>
+<div class="card take"><b class="k">Takeaway</b>2a did exactly what it was designed to do: 4&times; fewer PCIe bytes, 30 % less CPU per image and 1.7&times; more loader supply. It did not change the speed, because the copy was already hidden in 1b and the GPU is the bottleneck. This is a <b>headroom</b> investment, measured as such.</div>
+<div class="card next"><b class="k">Next step &rarr; Stage 2b</b>Full-size JPEG decoding is still the dominant per-image CPU cost, and many small random file reads would hurt a cold cache. Read pre-resized (short side 256 px) JPEGs from sequential WebDataset tar shards. Expected: the same warm speed, more supply, and robustness to a cold file cache.</div>
+
+<!-- ============================== 2b ============================== -->
+<h2 id="sec-s2b">Stage 2b: pre-resized WebDataset shards</h2>
+<div class="card">
+<table>
+<tr><td>Focus area</td><td><span class="badge b-data">data pipeline</span> Storage format and decode size (boxes 1 and 2 in [[fig-pipeline]]).</td></tr>
+<tr><td>Change</td><td><code>[data] source = "shards"</code>: 76 WebDataset tar shards of JPEGs pre-resized to a 256 px short side (<code>tools/build_shards.py</code>, built once), read sequentially by the workers.</td></tr>
+<tr><td>Result</td><td><b>117.8 img/s, step &times;1.00: within noise</b>; loader supply 4,608 img/s (&times;2.2); CPU per image &minus;9 %; no cold-cache penalty.</td></tr>
+</table>
+</div>
+<table id="tab-s2b">
+<caption>Stage 2b vs 2a, warm and cold file cache</caption>
+<tr><th>Configuration</th><th class="n">img/s (median)</th><th class="n">Step p50 / p95</th><th class="n">Data wait</th><th class="n">CPU core-ms/img</th><th class="n">CV</th></tr>
+<tr><td>Baseline, warm (5 runs)</td><td class="n">63.8</td><td class="n">1002 / 1088</td><td class="n">46 %</td><td class="n">159.5</td><td class="n">3.3 %</td></tr>
+<tr><td>Baseline, cold (12 runs)</td><td class="n">71.2</td><td class="n">891 / 968</td><td class="n">40 %</td><td class="n">~146</td><td class="n">8.9 %</td></tr>
+<tr><td>2a files, warm (5)</td><td class="n">117.8</td><td class="n">544 / 546</td><td class="n">0.1 %</td><td class="n">11.5</td><td class="n">0.2 %</td></tr>
+<tr><td>2a files, cold (3)</td><td class="n">117.8</td><td class="n">543 / 546</td><td class="n">0.1 %</td><td class="n">11.0</td><td class="n">0.2 %</td></tr>
+<tr class="hl"><td>2b shards, warm (5)</td><td class="n">117.8</td><td class="n">543 / 546</td><td class="n">0.1 %</td><td class="n">10.4</td><td class="n">0.1 %</td></tr>
+<tr class="hl"><td>2b shards, cold (3)</td><td class="n">117.3</td><td class="n">545 / 549</td><td class="n">0.3 %</td><td class="n">12.0</td><td class="n">0.1 %</td></tr>
+</table>
+<figure id="fig-s2b-tl">
+<img src="../../results/profiles/rtx4060-laptop_ultra9-185h/stage2b_shards/resnet50/nsys/20261115-2015/timeline_2steps.png">
+<figcaption>Stage 2b, two ~555 ms steps (capture 20261115-2015). GPU Active, GR Active and SMs Active are full from one step to the next. The only copy activity is a thin tick on Async Copy Engine 1 at each boundary, and the main thread spends each step in one <code>cudaStreamSynchronize</code>. The picture is identical to 2a: nsys traces the training process, not the workers' file reads.</figcaption>
+</figure>
+<table id="tab-s2b-ss">
+<caption>Reading the 2a and 2b profiles side by side</caption>
+<tr><th>What to look at</th><th>2a</th><th>2b</th><th>Meaning</th></tr>
+<tr><td>Step-boundary zoom (<code>memcpy_h2d.png</code>)</td><td>Memcpy ~1.0 ms, gap ~1.3 ms</td><td>Memcpy ~0.9 ms, gap ~1.2 ms, <code>load</code> 9.1 ms on the CPU</td><td>Same copy, same overlap</td></tr>
+<tr><td>Counters</td><td>load 0.1 %, GPU busy 99.4 %, 1 sync, 679 kernels</td><td>identical</td><td>The change is invisible to the GPU</td></tr>
+<tr><td>Kernel summary</td><td><code>wgrad_alg0</code> 10.0 %, <code>dgrad</code> 8.8 %</td><td>identical</td><td>The data stages never touched the arithmetic</td></tr>
+<tr><td>Where 2b <em>does</em> show</td><td colspan="2">Loader-only supply 2,103 &rarr; 4,608 img/s; CPU 11.5 &rarr; 10.4 core-ms per image</td><td>Measured outside the profile</td></tr>
+</table>
+<figure id="fig-supply">
+<div class="pair"><img src="../../results/figures/rtx4060-laptop_ultra9-185h/stages_resnet50_stage4c_fused_opt/11_loader_supply.png"><img src="../../results/figures/rtx4060-laptop_ultra9-185h/stages_resnet50_stage4c_fused_opt/10_cold_cache.png"></div>
+<figcaption>Left: images per second the loader alone delivers against the worker count. At 8 workers: per-file float 1,222, per-file uint8 2,103, shards 4,608 img/s. Against the final GPU demand of 358 img/s the shard pipeline has 12.9&times; headroom. Right: warm (solid) vs cold cache (hatched; RAMMap standby list emptied before each repeat). Both per-file JPEGs and shards run at the GPU ceiling cold. At ~118 img/s the shards need only ~2.8 MB/s from an NVMe drive that delivers GB/s.</figcaption>
+</figure>
+<figure id="fig-cpu" class="half">
+<img src="../../results/figures/rtx4060-laptop_ultra9-185h/stages_resnet50_stage4c_fused_opt/06_cpu.png" class="noborder">
+<figcaption>CPU time of the trainer and all its worker processes per trained image (log scale) and whole-machine CPU utilisation, every stage. The data stages cut CPU per image from 159.5 to 10.4 core-ms. Stage 3a cuts it again to 2.0 by removing the spin-waiting synchronisation.</figcaption>
+</figure>
+<p><b>Accuracy side effect.</b> Full-test accuracy after 5 epochs drops from 76.65 % (2a) to 75.33 % (2b), and every later stage stays in the 74.8&ndash;75.3 % band. This is the only accuracy step of the ladder, and it coincides with a <em>data</em> change: random crops are now taken from images already resized to 256 px instead of full-size originals, which changes the scale distribution of the augmentation. With one seed per stage this cannot be separated from seed noise; [[sec-limits]] lists the second-seed run that would decide it.</p>
+<div class="card take"><b class="k">Takeaway</b>The data side is finished. The input pipeline delivers 4,608 img/s with 8 workers, ~39&times; the current GPU demand and 12.9&times; the final one. A cold file cache costs nothing on this machine, and the CPU spends 10.4 core-ms per image instead of 159.5. Stages 2a and 2b bought <b>no speed</b> (1.01&times;, 1.00&times;), as expected for changes upstream of the bottleneck. They are what lets the later 3&times; faster GPU stay fed.</div>
+<div class="card next"><b class="k">Next step &rarr; Stage 3a</b>The GPU's own work is now the bottleneck. Two easy targets are visible in the 2b profile. The ~1.2 ms per-step GPU gap comes from the <code>loss.item()</code> host sync. The top kernels are cuDNN's generic heuristic <code>wgrad_alg0</code> / <code>dgrad</code> engines. Remove the per-step sync and enable <code>cudnn.benchmark</code> autotuning.</div>

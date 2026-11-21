@@ -134,7 +134,7 @@ One rung at a time on top of the tuned loader, 3 repeats each; quick re-profile 
 
 | Rung | ResNet-50 | BERT (pad-128) | Profiler evidence |
 |---|---|---|---|
-| C1 | `cudnn.benchmark`; drop per-step `.item()` sync | drop sync | sync calls vanish from the nsys CUDA-API row |
+| C1 | `cudnn.benchmark`; drop per-step `.item()` sync | drop sync | sync calls vanish from the nsys CUDA-API row; ResNet: backward conv kernels change in the nsys kernel summary (generic `wgrad_alg0`/`dgrad` → GEMM-based), backward time down. *Measured 2026-11-16 (RTX 4060 laptop): 1.10x, ~49 of the ~50 ms/step saved from `cudnn.benchmark` in the backward pass, ~1 ms from dropping the sync* |
 | C2 | TF32 | TF32 | tensor pipe > 0 in ncu |
 | C3 | BF16 autocast | BF16 autocast | tensor-pipe %, halved bytes on element-wise kernels |
 | C4 | `channels_last` | SDPA fused attention | NCHW↔NHWC transpose kernels disappear / attention fused |

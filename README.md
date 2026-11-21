@@ -59,6 +59,8 @@ its parameters and a one-line usage, e.g. `make bench-one MODEL=bert STAGE=stage
 | Max batch per precision | `uv run python -m tools.max_batch --config configs/resnet50/baseline.toml --precision fp32_ieee` |
 | Look up results (per run + mean/spread per config) | `uv run python -m tools.query_results --suite stages --config resnet50/` (`--list`, `--summary`, `--cols …`, `--list-cols`) |
 | What a change bought (vs the stage it inherits) / the whole table | `uv run python -m analysis.tables --stage resnet50/stage1a_workers` / `uv run python -m analysis.tables` (`step x`, `vs baseline`) |
+| Analysis-PDF figures for a stage and the stages it inherits (same set for every stage) | `uv run python -m analysis.stage_figures resnet50/stage3a_nosync` (`--stability-last N`, `--machine`, `--out`, `--price-per-hour`; incl. latency, batch-scaling, cost and Amdahl curves; the worker-count choice is `analysis.plots data`) → `results/figures/<machine>/stages_<model>_<stage>/` |
+| Glossary of every term in the analysis PDFs (full form, what it measures, better when) | `uv run python -m tools.glossary` (`--no-pdf`) → [docs/analysis_terms_glossary.md](docs/analysis_terms_glossary.md) + `.pdf`; terms live in `tools/glossary_terms.py` |
 | Profile a stage (Nsight Systems / Compute, py-spy), then read it in the GUI | `tools\capture.bat -Stage baseline -Tool nsys` (also `-Tool ncu`, `-Tool pyspy`, `-Tool compare`, `-Model bert`); walkthroughs: [docs/GUIDE_resnet50.md](docs/GUIDE_resnet50.md) · [docs/GUIDE_bert.md](docs/GUIDE_bert.md) |
 | Cold-cache run (elevated window, RAMMap) | `tools\capture.bat -Stage baseline -Tool cold -RamMap "<path to RAMMap.exe>"` ([GUIDE_resnet50.md](docs/GUIDE_resnet50.md) §7b) |
 | Pipeline correctness checks (run before timing the stages, RUNBOOK §3) | `uv run python -m tools.check_pipelines` |
@@ -81,6 +83,6 @@ configs/    <model>/: baseline, one TOML per proposal-stage change (inherits its
             resnet50/step1/: the GPU-demand diagnostic; suites/: what runs together
 results/    raw/ CSVs (committed), machine/ ceilings + smoke results, profiles/ (large traces git-ignored)
 docs/       RUNBOOK (timing), GUIDE_resnet50 / GUIDE_bert (profiling), PROFILING_CONCEPTS (course notes applied to
-            the profiles), QA_resnet50 (the evaluation as Q&A, stage by stage), project analysis, approved plans
-            (docs/plan/)
+            the profiles), QA_resnet50 (the evaluation as Q&A, stage by stage), analysis_terms_glossary (every
+            term in the analysis PDFs; tools.glossary), project analysis, approved plans (docs/plan/)
 ```
