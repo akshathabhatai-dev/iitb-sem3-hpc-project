@@ -141,6 +141,9 @@ range on the CUDA HW row is the GPU-projected time; on the thread row it is CPU 
 | *CUDA HW → Default stream 7* | everything on one stream = copies cannot overlap compute (FIFO within a stream, P §20) |
 | main thread *CUDA API* | `cudaStreamSynchronize` blocks = the CPU waiting for the GPU (`loss.item()`, pageable copies) |
 | thread rows, *Blocked State* | running vs blocked. A thread can be "running" while only spin-waiting (§5) |
+| thread rows with no per-step sync (3a on) | the CPU runs ahead until the launch queue is full. After that, every launch blocks until the GPU frees a slot: back-pressure, seen as short red *Blocked State* segments between launches. The CPU's NVTX ranges then last as long as the GPU takes, not as long as launching takes (a bounded producer–consumer queue runs at the slower side's speed). In `notes.md`: CPU µs per launch jumps to hundreds, and the *longest kernel queue wait* to ~1–2 steps |
+| two *NVTX* rows | the *NVTX* row under **CUDA HW → a stream** is the GPU projection: when the GPU ran the work. The *NVTX* row under **Threads → python.exe** is the CPU range: when the CPU issued it. Compare stages only like with like (projection with projection). Without a per-step sync the CPU ranges are set by back-pressure: CPU `fwd` ≈ the GPU's backward of the previous step, which is what it waits behind |
+| *Events View* with *GPU / Context* columns | NVTX ranges *projected onto the GPU*. A range covers only the GPU work that **its own thread** launched inside it. Backward is launched by the autograd thread (`torch_cpu.dll`), so the main thread's `bwd` projects to ~1.5 µs: one fill kernel that seeds `loss.backward()`. Hence backward = step − fwd − opt − h2d |
 
 **When not to open Nsight Compute** (P §19.2): the top kernels are NVIDIA's cuDNN/cuBLAS, already tuned. Unless you
 own the kernel, the levers are batching, data loading, transfers, precision and framework-level fusion, which is
@@ -182,6 +185,19 @@ move it?", not "how do I rewrite it".
   35–50 W and rises when the CPU is idle (L3 §6.1 power budgets). Wasted CPU work (spinning) therefore costs GPU
   clock. Check `power_limit_mean_w` and `sm_clock_median` whenever GPU time changes in a stage that only touched the
   CPU side.
+- **Check the memory clock too, not only the SM clock** (the roofline's slanted roof is memory bandwidth, which scales
+  with the memory clock). NVML's `mem_clock_median` was 5,471 MHz in every run from the baseline to 2b and in every
+  step-1 run, 67 in all. In 4 of 3a's 5 runs it was 7,001 MHz (×1.28). The driver picks the memory clock, not the
+  config. Memory-bound kernels (elementwise, BatchNorm, the optimizer) speed up by about that ratio. The SM clock
+  *drops*, because the faster memory takes more of the ~50 W cap. A stage that moves `mem_clock_median` mixes a
+  driver decision into its speedup: compare at equal memory clock, or attribute the difference separately.
+  The roofline microbenchmark (`machine_roofline`) shows the driver choosing per workload: the DRAM copy/triad runs
+  were at 7,801 MHz memory and 1,980 MHz SM, and the GEMM peaks at 5,471 MHz memory. So `ceilings.json`'s 227 GB/s
+  roof holds at 7,801 MHz. If bandwidth scales with the clock, training's slanted roof was ~160 GB/s up to 2b
+  (5,471 MHz) and ~205 GB/s in most 3a runs (7,001 MHz). (ncu runs at locked clocks, so its percentages don't move with this.)
+  Across the ladder: 5,471 MHz (baseline–2b) → mostly 7,001 (3a) → 7,801 (3b–4a) → 7,001 (4b, 4c, SM up to ~1,770).
+  The optimizer step works as a marker: it's memory-bound and unchanged until 4c, so its ms move by the memory-clock
+  ratio (4a → 4b: ×1.10 vs 7,801 / 7,001 = 1.11).
 
 ## 6. Nsight Compute: one kernel in depth
 
@@ -197,6 +213,30 @@ move it?", not "how do I rewrite it".
   cycles) with spare warps, not caches.
 - **Guideline targets** (P §21.4; guidelines, not laws): compute > 70 %, memory > 70 %, occupancy > 50 %, warp
   efficiency > 80 %, L2 hit > 80 %. A memory-bound kernel *should* show low compute.
+- **SOL as a ceiling for a compute change**: if a kernel's busiest memory unit is at M % of peak, making its arithmetic
+  free (tensor cores) can make it at most 1 / M faster while it moves the same bytes; halving the bytes (BF16) doubles
+  that bound. A rough guide only: a tensor-core kernel is a different algorithm with different traffic. Combine with
+  Amdahl over the kernel's time share for a stage-level ceiling, then let the suite measure it.
+- **Before → after compares the same *work*, not necessarily the same kernel.** A stage that changes the algorithm
+  or precision (3a autotuning, 3b, 3c, 4b) *replaces* kernels; the old binary can't get faster from TF32. Compare at
+  three levels, each over identical work:
+  - the step (suite: the speedup);
+  - a phase or role (suite `fwd_ms_mean` / `bwd_ms_mean`; nsys per-role ms per step: convolutions, BatchNorm,
+    elementwise): where the time went, i.e. Amdahl;
+  - one operation (ncu): the old kernel vs the new kernel for the *same layer and pass*. Its duration ratio is that
+    operation's speedup; SOL, pipes, roofline and occupancy say what limits each implementation.
+
+  ncu profiles the first launch matching a stem, which may be a different layer in each stage. So check the operation
+  is the same before comparing durations: same pass (`fprop` / `dgrad` / `wgrad`), same FLOPs (FLOP/s × duration; at
+  batch 64 every ResNet-50 bottleneck 3×3 conv is 14.8 GFLOP per pass). If the FLOPs differ, compare only the
+  rate-type numbers (SOL %, pipe %, intensity, % of roof). A stage that leaves a kernel unchanged gives the *same* ncu
+  report (locked clocks), so it isn't re-profiled.
+- **ncu sees only GPU kernels.** It can't motivate a data stage (loading, copies, storage: py-spy, the loader sweep and
+  nsys's copy rows do), but it can predict a data stage's GPU side: a new elementwise kernel (2a's cast + normalise)
+  is memory-bound like the others, so its cost ≈ bytes ÷ bandwidth.
+- **When nsys says "kernel-bound" but the kernels have not changed**, an earlier ncu capture of the same kernels still
+  holds (ncu locks the clocks, so a faster clock or a hidden copy does not change its percentages). Re-capture ncu when
+  the kernels change: precision, layout, compile.
 
 **Roofline** (P §22, L5 §4–5):
 - I = FLOPs / bytes moved from DRAM; P_attainable = min(P_peak, B_peak · I); ridge I* = P_peak / B_peak. Left of the
@@ -204,7 +244,17 @@ move it?", not "how do I rewrite it".
 - Intensity is a property of the algorithm (and layout, precision), not the hardware; the hardware supplies the roofs.
 - Reference intensities: elementwise add / SAXPY 1/12 FLOP/B (L4 §6.1, W3 §17), `y = a·x` 0.125 (P §21.1), GEMM
   ~N/6, growing with size (L5 §17.3). BatchNorm, ReLU, residual add: low I, memory-bound. Large convolutions and
-  GEMMs: high I.
+  GEMMs: high I. PyTorch's `add` computes `a + alpha·b` as one FMA, so it is 2 FLOPs per 12 bytes = 0.17.
+- **Reading ncu's roofline chart** (*GPU Speed Of Light Throughput → Overview Rooflines*): both axes are log; y in
+  FLOP/s with 1 = 10¹² (TFLOP/s). Flat lines = compute roofs: FP32, and FP64 1/64 of it on this consumer GPU (ignore
+  it, nothing here is FP64). The slanted line = DRAM bandwidth; the squares = ridge points. The dot = the kernel,
+  from hardware counters (FLOPs executed ÷ DRAM bytes). **No dot = 0 FP32 FLOPs**: pure data movement. The roofs are
+  spec values at ncu's locked clock (here 1.53 GHz: FP32 ≈ 14 TFLOP/s, DRAM ≈ 250 GB/s, ridge ≈ 56 FLOP/B), above
+  what training sustains (`ceilings.json`: 8.95 TFLOP/s, 227 GB/s). The Overview counts DRAM bytes only; the
+  *Hierarchical Roofline* charts add L1 and L2 dots, which show a cache-level limit the DRAM view hides.
+- **Register-limited occupancy, read off a report**: threads per SM ≤ 65 536 ÷ registers per thread, rounded down to
+  whole blocks, ÷ 1536 (CC 8.9). `wgrad` at 118 registers: 555 → 2 blocks of 256 = 512 threads = 33 %, its achieved
+  occupancy (P §21.2).
 - **What each optimisation does on the roofline** (L5 §5.4):
 
 | Where the kernel sits | What helps | Why |
@@ -213,6 +263,17 @@ move it?", not "how do I rewrite it".
 | Below the slanted roof | fix the access pattern (coalescing, stride, blocking) | reaches the bandwidth actually available: the point moves up |
 | On / near the flat roof (compute-bound) | tensor cores, lower / mixed precision, fewer redundant FLOPs | raises the roof itself, or lowers the work |
 | Below the flat roof, right of the ridge | divergence, occupancy, instruction mix | the units are not being fed |
+
+  The precision stages, in these terms (measured peaks, 227 GB/s):
+  - **3b, TF32: the same FLOPs and the same bytes** (FP32 storage), so **intensity doesn't change**. It raises the flat
+    roof for convolutions and GEMMs (8.95 → 22.25 TFLOP/s) and moves the ridge right (39 → 98 FLOP/B). A conv dot
+    left of 98 becomes memory-bound. Elementwise dots don't move.
+  - **3c, BF16: the same FLOPs and about half the bytes**, so **intensity doubles** and every dot moves right ×2. On
+    the slanted roof, FLOP/s ∝ I, so memory-bound kernels take about half the time (add 0.17 → 0.33 FLOP/B; ReLU
+    backward has 0 FLOPs but half the bytes). The BF16 roof (43.5) moves the ridge to 191, so conv dots stay on the same
+    side of it. Autocast adds cast kernels.
+  - **4b, fusion:** fewer trips to DRAM between ops, so intensity rises. 4a channels_last: the layout tensor-core convs
+    want, so no transpose kernels (fewer bytes).
 
 ## 7. Hardware and numeric facts
 
@@ -235,6 +296,12 @@ move it?", not "how do I rewrite it".
   not always faster (L3 §5). Only as many threads/processes as cores run at once (W3 §2.5 oversubscription).
 - **FLOP counting** (W1 §5): dot product 2n, matmul 2n³; training ≈ 6 FLOPs per parameter per token (2 forward + 4
   backward), so **backward ≈ 2× forward** is the expected ratio.
+- **Achieved FLOP/s is not in Nsight Systems** (it measures time, not work). Suite: `achieved_tflops` = FLOPs per step
+  (`FlopCounterMode`: convolutions + matmuls only) × steps ÷ window, `pct_of_measured_peak` against
+  `results/machine/ceilings.json`. By hand: FLOPs per step ÷ the NVTX `step` time; ÷ the conv + GEMM kernel time gives
+  the rate while the compute kernels run. Per kernel: Nsight Compute's *Roofline* section, or its raw counters:
+  FP32 FLOPs = 2 × `…op_ffma_pred_on.sum` + `…op_fadd…` + `…op_fmul…` (GUIDE_resnet50 §5 step 4). Those count one
+  profiled launch (one layer shape) at a locked clock, and exclude tensor-core work.
 - **Training memory** (W1 §6): mixed-precision Adam ≈ 16 bytes per parameter before activations. Activations scale
   with batch × sequence × layers × width.
 - **The three walls** (W1 §6.3): compute, memory capacity, I/O (the dataset cannot be read fast enough). The input
