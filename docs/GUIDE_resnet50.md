@@ -271,6 +271,10 @@ rule for turning names into stems. ncu matches the stem anywhere in the **full n
 - For templated kernels, take the part that names the operation: `CUDAFunctor_add`, not `vectorized_elementwise_kernel`,
   which matches every element-wise kernel.
 - For Triton kernels (compile stages), drop the trailing number.
+- A stem matches every template instance, and ncu profiles only the **first** matching launch after profiling starts.
+  `wgrad_alg0_engine` has four instances in ResNet-50 (`<128, 5, 5, …>` 8.1 % of GPU time, `<128, 6, 8, …>` 4.7 %, …);
+  the report got `<128, 6, 8, …>`, the first to run in backward, not the largest. Check the kernel name at the top of
+  each report against the nsys row you meant, and read it as "a kernel of that family".
 
 | Name in nsys (real names from the baseline) | Stem |
 |---|---|
@@ -335,6 +339,14 @@ Nsight Compute → *File → Open* → `raw\ncu_1.ncu-repz`. Use the page select
 
 Exact numbers: on the **Raw** page, search `pipe_tensor_cycles_active` and `pipe_fma_cycles_active`. The script's table uses
 the `…pct_of_peak_sustained_elapsed` versions, the same as the *Pipe Utilization (Elapsed Cycles)* bars.
+
+**FLOPs of the profiled launch, from the command line** (cmd, repo root; the roofline dot's numbers):
+```
+for %i in (1 2 3) do "C:\Program Files\NVIDIA Corporation\Nsight Compute 2026.3.1\target\windows-desktop-win7-x64\ncu.exe" --import results\profiles\<stage>\resnet50\ncu\<stamp>\raw\ncu_%i.ncu-repz --page raw --csv --metrics gpu__time_duration.sum,smsp__sass_thread_inst_executed_op_ffma_pred_on.sum,smsp__sass_thread_inst_executed_op_fadd_pred_on.sum,smsp__sass_thread_inst_executed_op_fmul_pred_on.sum,dram__bytes.sum
+```
+FP32 FLOPs = 2 × FFMA + FADD + FMUL; FLOP/s = FLOPs ÷ duration (at ncu's locked clock); arithmetic intensity = FLOPs ÷
+DRAM bytes. These cover one launch (one layer's shape), not a step: the per-step FLOPs are the suite's `flops_per_step`.
+From 3b on, tensor-core work is not in these FP32 counters: read the *(Tensor Core)* roofline chart.
 
 ### Step 5: screenshots
 

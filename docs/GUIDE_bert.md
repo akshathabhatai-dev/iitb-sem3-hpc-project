@@ -253,6 +253,10 @@ the **Details** page, and read these sections:
 
 Save `sol_<i>.png`, `roofline_<i>.png` and `pipes_<i>.png`, and use **Add Baseline** for before/after.
 
+FLOPs of a profiled launch from the command line: the `ncu --import … --page raw --metrics …` loop in
+[GUIDE_resnet50.md §5 Step 4](GUIDE_resnet50.md#step-4-read-the-sections), with `bert` in the path (one launch, one
+shape; the per-step FLOPs are the suite's `flops_per_step`).
+
 Expected in the BERT baseline: the `sgemm` kernels are compute-bound (SM % above Memory %), with a high **FMA** bar and
 **Tensor (All)** at 0 (FP32 on the CUDA cores). From stage 3b, Tensor (All) > 0.
 
