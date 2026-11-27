@@ -46,7 +46,6 @@ from __future__ import annotations
 import argparse
 import os
 import re
-import sys
 from pathlib import Path
 
 import numpy as np
@@ -55,7 +54,7 @@ import pandas as pd
 from analysis import plots
 from analysis.plots import AXIS, GRID, INK, INK2, MUTED, SLOTS, SURFACE, plt
 from analysis.tables import compute, config_name
-from hpc import RESULTS
+from hpc import RESULTS, ROOT
 from hpc.config import ancestors
 from hpc.machine import machine_dir, machine_id, profiles_dir, raw_dir
 
@@ -123,11 +122,27 @@ def fmt_delta(d: float) -> str:
     return f"{round(d, 1) + 0.0:+.1f}"  # + 0.0 turns -0.0 into 0.0
 
 
+def stage_from_arg(arg: str) -> str:
+    """Stage name (resnet50/stage1a_workers) from a CLI argument: a name, or a config path relative or absolute,
+    with / or Windows backslash separators. Exits unless configs/<name>.toml exists."""
+    path = arg.strip().replace("\\", "/")
+    head, sep, tail = path.rpartition("configs/")
+    if sep and (not head or head.endswith("/")):  # the configs/ folder, not a name ending in it
+        path = tail
+    stage = path.removesuffix(".toml").strip("/")
+    if not (ROOT / "configs" / f"{stage}.toml").is_file():
+        raise SystemExit(f"{arg}: no config configs/{stage}.toml (expected e.g. resnet50/stage1a_workers)")
+    return stage
+
+
 class Ladder:
     """The target stage, the measured stages it inherits from, and their suite rows."""
 
     def __init__(self, stage: str, suite: str, stability_last: int):
         self.stage, self.suite, self.model = stage, suite, stage.split("/", 1)[0]
+        if self.model not in MODEL_TITLE:
+            raise SystemExit(f"{stage}: model {self.model!r} has no figure settings; supported: "
+                             f"{', '.join(MODEL_TITLE)}")
         self.summary = compute(suite)
         if stage not in self.summary.index:
             raise SystemExit(f"{stage} is not measured in suite {suite} on machine {machine_id()} "
@@ -141,7 +156,7 @@ class Ladder:
         self.previous = prev if isinstance(prev, str) else None
         self.recent = self.stages[-stability_last:]
         self.price_per_hour: float | None = None  # --price-per-hour, for 18_cost
-        self.unit, self.unit1 = UNIT.get(self.model, ("Samples", "sample"))
+        self.unit, self.unit1 = UNIT[self.model]
         palette = stage_colors(self.model)
         self.color = {s: palette.get(s, SLOTS[i % len(SLOTS)]) for i, s in enumerate(self.stages)}
 
@@ -160,7 +175,7 @@ def ceilings_for(L: Ladder) -> list[tuple[str, float]]:
     """GPU-only ceilings (thermal test: one real batch resident on the GPU, sustained) for each precision on
     the ladder that has one in machine/<machine>/ceilings.json (the thermal test runs ResNet-50)."""
     path = machine_dir() / "ceilings.json"
-    if not path.exists() or L.model != "resnet50":
+    if not path.exists():
         return []
     c = pd.read_json(path, typ="series")
     out = []
@@ -265,7 +280,7 @@ def fig_throughput(L: Ladder, out: Path) -> str:
     ax.set_ylim(0, max([*s["thr_max"], *[v for _, v in caps]]) * 1.25)
     n = int(s["runs"].min())
     ax.set_ylabel(f"{L.unit} / s (median of {n} runs)")
-    ax.set_title(f"Training throughput, {MODEL_TITLE.get(L.model, L.model)} (whiskers: min-max of {n} runs)",
+    ax.set_title(f"Training throughput, {MODEL_TITLE[L.model]} (whiskers: min-max of {n} runs)",
                  loc="left")
     save(fig, "01_throughput", out)
     rows = [f"| {label(c, ' ')} | {r.samples_per_s:.1f} | {r.thr_min:.1f}-{r.thr_max:.1f} | "
@@ -708,10 +723,8 @@ def fig_supply(L: Ladder, out: Path) -> str:
                 xytext=(4, 0), textcoords="offset points", va="top", color=MUTED, fontsize=8)
     xmax = sup["num_workers"].max()
     ax.set_xticks(sorted(sup["num_workers"].unique()))
-    lines = []
-    if L.model in EXPECTED_DEMAND:
-        lines.append((EXPECTED_DEMAND[L.model],
-                      f"expected demand at the end of the ladder: ~{EXPECTED_DEMAND[L.model]} {L.unit.lower()}/s"))
+    lines = [(EXPECTED_DEMAND[L.model],
+              f"expected demand at the end of the ladder: ~{EXPECTED_DEMAND[L.model]} {L.unit.lower()}/s")]
     v = L.summary.loc[L.stage, "samples_per_s"]
     lines.append((v, f"GPU demand at {short(L.stage)} ({prec_name(str(L.setting(L.stage, 'compute.precision')))}): "
                      f"{v:.0f} {L.unit.lower()}/s"))
@@ -917,16 +930,15 @@ def fig_cost(L: Ladder, out: Path) -> str:
     """GPU energy per sample and time + energy per epoch; with --price-per-hour, money per epoch."""
     thr = L.summary.loc[L.stages, "samples_per_s"]
     pw = L.med("power_mean_w")
-    n = TRAIN_SET.get(L.model)
+    n = TRAIN_SET[L.model]
     j = pw / thr  # W / (samples/s) = J per sample
-    panels = [(j, "{:.3f}", f"GPU energy per {L.unit1} (J)")]
-    if n:
-        minutes = n / thr / 60
-        wh = j * n / 3600
-        panels += [(minutes, "{:.1f}", "Time per epoch (min)"), (wh, "{:.1f}", "GPU energy per epoch (Wh)")]
-        if L.price_per_hour:
-            money = minutes / 60 * L.price_per_hour
-            panels[1] = (money, "{:.3f}", f"Cost per epoch at {L.price_per_hour:g}/GPU-h")
+    minutes = n / thr / 60
+    wh = j * n / 3600
+    panels = [(j, "{:.3f}", f"GPU energy per {L.unit1} (J)"),
+              (minutes, "{:.1f}", "Time per epoch (min)"), (wh, "{:.1f}", "GPU energy per epoch (Wh)")]
+    if L.price_per_hour:
+        money = minutes / 60 * L.price_per_hour
+        panels[1] = (money, "{:.3f}", f"Cost per epoch at {L.price_per_hour:g}/GPU-h")
     x = np.arange(len(L.stages))
     fig, axes = plt.subplots(1, len(panels), figsize=(7.2, 2.9), squeeze=False)
     for ax, (vals, f, title) in zip(axes[0], panels):
@@ -940,15 +952,14 @@ def fig_cost(L: Ladder, out: Path) -> str:
     head = f"| stage | power W | {L.unit1}s/s | J per {L.unit1} | x less energy vs {short(base)} |"
     rows = [f"| {label(s, ' ')} | {pw[s]:.1f} | {thr[s]:.1f} | {j[s]:.3f} | {j[base] / j[s]:.2f}x |"
             for s in L.stages]
-    if n:
-        head += " min per epoch | Wh per epoch |" + (" cost per epoch |" if L.price_per_hour else "")
-        rows = [r + f" {minutes[s]:.1f} | {wh[s]:.1f} |"
-                + (f" {minutes[s] / 60 * L.price_per_hour:.3f} |" if L.price_per_hour else "")
-                for r, s in zip(rows, L.stages)]
+    head += " min per epoch | Wh per epoch |" + (" cost per epoch |" if L.price_per_hour else "")
+    rows = [r + f" {minutes[s]:.1f} | {wh[s]:.1f} |"
+            + (f" {minutes[s] / 60 * L.price_per_hour:.3f} |" if L.price_per_hour else "")
+            for r, s in zip(rows, L.stages)]
     return ("Cost of training per stage. Energy = mean GPU board power (NVML, timed window) / samples per second; "
             "GPU only: CPU, RAM and the rest of the laptop are not metered. "
             + (f"An epoch is the {L.model} training split, {n:,} {L.unit1}s, at the median suite throughput "
-               "(no evaluation, no first-step compile). " if n else "")
+               "(no evaluation, no first-step compile). ")
             + (f"Money = GPU-hours x {L.price_per_hour:g} (--price-per-hour). " if L.price_per_hour else "")
             + "\n\n" + head + "\n" + "|---" * (head.count("|") - 1) + "|\n" + "\n".join(rows))
 
@@ -1041,11 +1052,9 @@ def fig_amdahl(L: Ladder, out: Path) -> str:
             "|---|---|---|---|---|---|---|---|\n" + "\n".join(rows))
 
 
-def resnet_only(name: str, fn, text: str):
+def machine_figure(name: str, fn, text: str):
+    """A figure from analysis.plots drawn from machine-level CSVs (not the ladder's rows), saved under this name."""
     def draw(L: Ladder, out: Path) -> str:
-        if L.model != "resnet50":
-            print(f"skip {name}: ResNet-50 machine figure")
-            return ""
         fn(out, name)
         return text
     return draw
@@ -1063,9 +1072,9 @@ FIGURES = [
     ("09_runs_vs_clock", fig_runs_vs_clock),
     ("10_cold_cache", fig_cold),
     ("11_loader_supply", fig_supply),
-    ("12_decode_cost", resnet_only("12_decode_cost", plots.fig_decode,
-                                   "Per-image CPU cost of each input-pipeline step, one core, full-size JPEGs "
-                                   "(machine_decode.csv).")),
+    ("12_decode_cost", machine_figure("12_decode_cost", plots.fig_decode,
+                                      "Per-image CPU cost of each input-pipeline step, one core, full-size JPEGs "
+                                      "(machine_decode.csv).")),
     ("13_stability", fig_stability),
     ("14_variance", fig_variance),
     ("15_time_to_accuracy", fig_time_to_accuracy),
@@ -1073,17 +1082,17 @@ FIGURES = [
     ("17_batch_scaling", fig_batch_scaling),
     ("18_cost", fig_cost),
     ("19_amdahl", fig_amdahl),
-    ("20_amdahl_cpu_threads", resnet_only("20_amdahl_cpu_threads", plots.fig_cpu_threads,
-                                          "Amdahl's law across CPU threads: ResNet-50 fwd+bwd on the CPU against "
-                                          "PyTorch intra-op threads (cpu_threads.csv, best of the up/down passes), "
-                                          "with the fit S(p) = 1/((1-f)+f/p) from ceilings.json.")),
+    ("20_amdahl_cpu_threads", machine_figure("20_amdahl_cpu_threads", plots.fig_cpu_threads,
+                                             "Amdahl's law across CPU threads: ResNet-50 fwd+bwd on the CPU against "
+                                             "PyTorch intra-op threads (cpu_threads.csv, best of the up/down passes), "
+                                             "with the fit S(p) = 1/((1-f)+f/p) from ceilings.json.")),
 ]
 # Machine figures (PCIe, thermal, roofline) are not per stage: `uv run python -m analysis.plots machine`.
 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("stage", help="e.g. resnet50/stage3a_nosync (configs/ path without .toml)")
+    ap.add_argument("stage", help="e.g. resnet50/stage3a_nosync, or its config path (/ or \\ separators)")
     ap.add_argument("--suite", default="stages")
     ap.add_argument("--machine", default=None, help="another machine's results (default: this machine)")
     ap.add_argument("--stability-last", type=int, default=4,
@@ -1095,9 +1104,7 @@ def main() -> None:
     if args.machine:
         os.environ["HPC_MACHINE"] = args.machine
         machine_id.cache_clear()
-    stage = args.stage.removeprefix("configs/").removesuffix(".toml")
-    if stage.split("/")[0] not in MODEL_TITLE:
-        sys.exit(f"{stage}: only {', '.join(m + '/...' for m in MODEL_TITLE)} stages are supported")
+    stage = stage_from_arg(args.stage)
     L = Ladder(stage, args.suite, args.stability_last)
     L.price_per_hour = args.price_per_hour
     out = args.out or RESULTS / "figures" / machine_id() / f"stages_{stage.replace('/', '_')}"
