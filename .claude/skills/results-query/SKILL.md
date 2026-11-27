@@ -11,7 +11,7 @@ Suite CSVs have 110+ columns per row. Never `Read`, `Grep` or `Get-Content` `res
 uv run python -m tools.query_results --list                                   # CSVs + row counts
 uv run python -m tools.query_results --suite stages                           # per-run rows + per-config summary
 uv run python -m tools.query_results --suite stages --config resnet50/ --summary
-uv run python -m tools.query_results --suite stages --config bert/stage5 --cols useful_tokens_per_s padded_token_frac step_ms_p50
+uv run python -m tools.query_results --suite stages --config resnet50/stage4 --cols step_ms_p50 fwd_ms_mean bwd_ms_mean
 uv run python -m tools.query_results --suite stages --list-cols _ms_           # find column names (substring)
 uv run python -m tools.query_results --machine <id> --suite stages --summary  # another machine's results
 ```
@@ -22,18 +22,19 @@ uv run python -m tools.query_results --machine <id> --suite stages --summary  # 
 
 - Config names are `config_file` without `configs/` and `.toml`: `resnet50/baseline`,
   `resnet50/stage1b_prefetch + resnet50/stage4c_fused_opt[compute]`. `--config` is a substring filter
-  (several = OR). Use the model folder (`resnet50/`, `bert/`): step-1 names repeat across models.
+  (several = OR). Use the model folder (`resnet50/`): step-1 names repeat across models, and `step1_*` / `max_batch`
+  still hold historical BERT rows (BERT code removed; rows kept as records).
 - The first column also gets min / max / cv across repeats, so put the metric being asked about first.
 - `stages_1b_waitstream`: the 5 ResNet 1b rows of 2026-11-10, timed while its copy never overlapped compute (prefetcher
   wait order + `StepTimer` events; docs/plan/2026-11-14-stream-prefetcher-wait-order.md). Before-fix evidence, never 1b.
 - Copy/compute overlap check: `step_ms_p50` − `gpu_step_ms_p50` (~1 ms when hidden, ~6–7 ms when the 1b copy is
   serialised) and `gpu_span_frac`.
 - Defaults: samples_per_s, step_ms_p50, data_wait_frac, gpu_span_frac, achieved_tflops, sm_clock_median,
-  power_mean_w, power_limit_mean_w, temp_max, cpu_pct_mean (+ useful_tokens_per_s, padded_token_frac when present).
+  power_mean_w, power_limit_mean_w, temp_max, cpu_pct_mean.
 - Other columns worth knowing (check with `--list-cols` first; old CSVs lack newer ones): `h2d_ms_mean`
   `fwd_ms_mean` `bwd_ms_mean` `opt_ms_mean`, `gpu_step_ms_p50`, `step_ms_p95`, `first_step_s`, `warmup_s`,
   `plateau_reached`, `recompiles_in_window`, `dynamo_unique_graphs`, `peak_mem_reserved_mib`, `pct_of_measured_peak`,
-  `cpu_core_s_per_sample`, `tokens_per_s`, `distinct_seq_lens`, `throttled_frac`, `git_sha`, `git_dirty`, and every
+  `cpu_core_s_per_sample`, `throttled_frac`, `git_sha`, `git_dirty`, and every
   config setting flattened (`data.num_workers`, `compute.precision`, ...).
 
 ## Validity

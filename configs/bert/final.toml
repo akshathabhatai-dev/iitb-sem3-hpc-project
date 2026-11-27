@@ -1,3 +1,0 @@
-# FINAL variant: every optimisation (= the last stage, length buckets). Provisional until
-# evaluation fixes the compile mode (stage4b) -- see docs/RUNBOOK.md 'Calibrate'.
-inherits = "stage5b_buckets.toml"

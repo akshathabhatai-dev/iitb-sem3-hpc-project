@@ -1,5 +1,0 @@
-# Stage 3c (Number precision): BF16 autocast.
-inherits = "stage3b_tf32.toml"
-
-[compute]
-precision = "bf16"

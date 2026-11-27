@@ -6,9 +6,7 @@ An optimisation that changes what the model sees is not an optimisation. Checks:
   1. uint8 + GPU normalise == CPU ToDtype + Normalize on the same uint8 batch (max |diff| < 1e-3)
   2. shards + pre-resized files hold exactly the official Food-101 split (per-class counts, no dups)
   3. shard bytes == pre-resized file bytes for sampled keys; pre-resized short side == 256
-  4. BERT: dynamic-padding and bucket batches carry the same unpadded token ids as pad-128,
-     with [PAD]/mask=0 beyond each sentence and lengths from the policy
-  5. sample grids (baseline loader vs final loader) -> results/figures/<machine>/checks/ for a visual check
+  4. sample grids (baseline loader vs final loader) -> results/figures/<machine>/checks/ for a visual check
 Exit code 1 if any assertion fails.
 """
 
@@ -16,7 +14,6 @@ from __future__ import annotations
 
 import collections
 import io
-import random
 import tarfile
 
 import torch
@@ -27,7 +24,7 @@ from torchvision.utils import save_image
 from hpc import DATA, RESULTS
 from hpc.machine import machine_id
 from hpc.config import load
-from hpc.data import text, vision
+from hpc.data import vision
 
 FAILS: list[str] = []
 
@@ -85,30 +82,6 @@ def shard_bytes_match_files(n: int = 50) -> None:
           f"short side min {min(shorts)}, max {max(shorts)} over {n} images")
 
 
-def bert_padding_preserves_tokens(n: int = 64) -> None:
-    fixed = text.pretokenized("train", 128)
-    raw = text.pretokenized("train", 128, pad=False)
-    idx = random.Random(0).sample(range(len(raw)), n)
-    samples = [raw[i] for i in idx]
-    for name, collate in (("dynamic x8", text.PadCollate(8)), ("buckets", text.PadCollate(8, [16, 32, 64, 128]))):
-        b = collate(samples)
-        L = b["input_ids"].shape[1]
-        ok = True
-        for row, i in enumerate(idx):
-            n_tok = len(raw[i]["input_ids"])
-            ok &= torch.equal(b["input_ids"][row, :n_tok], fixed[i]["input_ids"][:n_tok])
-            ok &= bool((b["input_ids"][row, n_tok:] == text.PAD_ID).all()) and bool(b["attention_mask"][row, n_tok:].eq(0).all())
-            ok &= int(b["labels"][row]) == int(fixed[i]["labels"])
-        expected = collate.target_length(max(len(s["input_ids"]) for s in samples))
-        check(f"BERT {name}: same tokens as pad-128", ok and L == expected, f"batch length {L} (expected {expected})")
-    lengths = [len(x) for x in raw.with_format(None)["input_ids"]]
-    sampler = text.LengthBucketSampler(lengths, 32, shuffle=True, seed=0, drop_last=True)
-    batches = list(sampler)
-    flat = [i for b in batches for i in b]
-    check("bucket sampler covers the epoch once", len(flat) == len(set(flat)) and len(batches) == len(sampler),
-          f"{len(batches)} batches, {len(flat)} samples, no duplicates")
-
-
 def sample_grids() -> None:
     out = RESULTS / "figures" / machine_id() / "checks"
     out.mkdir(parents=True, exist_ok=True)
@@ -127,7 +100,6 @@ def main() -> None:
     gpu_normalise_matches_cpu()
     shards_hold_the_split()
     shard_bytes_match_files()
-    bert_padding_preserves_tokens()
     sample_grids()
     print("ALL PASS" if not FAILS else f"{len(FAILS)} FAILED: {FAILS}")
     raise SystemExit(1 if FAILS else 0)

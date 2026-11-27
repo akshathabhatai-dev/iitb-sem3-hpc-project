@@ -30,12 +30,11 @@ smoke CSV.
 - `PreflightError: Pre-flight failed: not on AC power` / `power mode ... != reference` / `GPU power limit ... below
   the AC range`: the machine state, not the code. Dev runs: add `--force`. Real runs: the user fixes AC / power mode.
   `no reference recorded`: `uv run python -m hpc.env --record-reference` (on AC).
-- `ImportError ... pyarrow ... An Application Control policy has blocked this file` (every BERT config) or
-  `InductorError ... DLL load failed while importing cuda_utils` (every compile stage): Smart App Control. No code fix;
-  docs/GUIDE_bert.md section 8.
+- `InductorError ... DLL load failed while importing cuda_utils` (every compile stage): Smart App Control. No code
+  fix; docs/GUIDE_resnet50.md section 9.
 - `torch.compile` errors after a driver/PyTorch update: delete `%USERPROFILE%\.cache\hpc-train-opt\` (ask first).
-- `compile requested but no graph compiled` (smoke): the compile path was not reached. `no token accounting`: BERT row
-  without `tokens_per_s`. `ValueError: unknown data.source`: a typo in `[data] source`.
-- `recompiles_in_window` > 0 in a row: warmup missed a shape (BERT dynamic padding).
-- CUDA OOM: batch sizes are fixed (ResNet 64, BERT 32); something else holds VRAM (`nvidia-smi`).
+- `compile requested but no graph compiled` (smoke): the compile path was not reached.
+  `ValueError: unknown data.source`: a typo in `[data] source`.
+- `recompiles_in_window` > 0 in a row: warmup missed a shape (a recompile inside the timed window).
+- CUDA OOM: the batch size is fixed (64); something else holds VRAM (`nvidia-smi`).
 - `hpc.bench` skipping everything: the `(config_hash, repeat)` pairs are already in the suite CSV (suite-composition skill).

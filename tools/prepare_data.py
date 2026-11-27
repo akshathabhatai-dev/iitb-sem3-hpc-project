@@ -8,7 +8,7 @@ untrusted downloads. Everything lands under --data-dir (git-ignored):
     data/raw/food-101.tar.gz     original ETH archive (md5-verified)
     data/food-101/images/...     101,000 per-file JPEGs (the naive baseline reads these)
     data/food-101/meta/          official train/test split lists
-    data/hf/                     HF cache: SST-2, bert-base-uncased, timm resnet50.a1_in1k
+    data/hf/                     HF cache: timm resnet50.a1_in1k weights
 """
 
 from __future__ import annotations
@@ -57,15 +57,8 @@ def prepare_food101(data_dir: Path) -> None:
 
 def prepare_hf(data_dir: Path) -> None:
     os.environ.setdefault("HF_HOME", str(data_dir / "hf"))
-    from datasets import load_dataset
-    from transformers import AutoModelForSequenceClassification, AutoTokenizer
     import timm
 
-    sst2 = load_dataset("nyu-mll/glue", "sst2")
-    print("sst2:", {k: len(v) for k, v in sst2.items()})
-    AutoTokenizer.from_pretrained("google-bert/bert-base-uncased")
-    AutoModelForSequenceClassification.from_pretrained("google-bert/bert-base-uncased", num_labels=2)
-    print("bert-base-uncased cached")
     timm.create_model("resnet50.a1_in1k", pretrained=True)
     print("timm resnet50.a1_in1k cached")
 

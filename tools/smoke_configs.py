@@ -1,14 +1,13 @@
 """Smoke gate: does every variant run? (functional check only -- NOT benchmark data)
 
     uv run python -m tools.smoke_configs                 # everything (~45-60 min, mostly first compiles)
-    uv run python -m tools.smoke_configs --only bert     # configs whose path contains "bert"
+    uv run python -m tools.smoke_configs --only stage4   # configs whose path contains "stage4"
     uv run python -m tools.smoke_configs --keep          # keep the smoke CSV/run folders for debugging
 
-For every config in configs/resnet50 and configs/bert (step1/ included) plus every inline
-composition in the suites ("a.toml + b.toml"), runs a few training steps with --force and
-checks the result row (throughput > 0, steps taken, compiled configs actually compiled,
-text configs report token accounting). Then a converge smoke (20 steps, 256 eval samples)
-for baseline and final of both models. Smoke outputs are deleted afterwards (they are not
+For every config in configs/resnet50 (step1/ included) plus every inline composition in
+the suites ("a.toml + b.toml"), runs a few training steps with --force and checks the
+result row (throughput > 0, steps taken, compiled configs actually compiled). Then a
+converge smoke (20 steps, 256 eval samples) for baseline and final. Smoke outputs are deleted afterwards (they are not
 valid data); a pass/fail summary is written to results/notes/smoke_summary.md.
 """
 
@@ -33,8 +32,7 @@ SMOKE_SET = ["bench.warmup_min_s=2", "bench.warmup_max_s=8", "bench.plateau_span
 
 
 def all_configs() -> list[str]:
-    files = [p.relative_to(ROOT).as_posix() for model in ("resnet50", "bert")
-             for p in sorted((ROOT / "configs" / model).rglob("*.toml"))]
+    files = [p.relative_to(ROOT).as_posix() for p in sorted((ROOT / "configs" / "resnet50").rglob("*.toml"))]
     combos = []
     for suite in sorted((ROOT / "configs" / "suites").glob("*.toml")):
         combos += [c for c in tomllib.loads(suite.read_text())["configs"] if "+" in c and c not in combos]
@@ -49,8 +47,6 @@ def check_row(row: pd.Series, cfg: dict) -> str:
         return f"only {row.get('steps')} steps"
     if cfg["compute"].get("compile", "none") != "none" and not row.get("dynamo_unique_graphs", 0) > 0:
         return "compile requested but no graph compiled"
-    if cfg["run"]["model"] == "bert" and not row.get("tokens_per_s", 0) > 0:
-        return "no token accounting"
     return ""
 
 
@@ -127,14 +123,13 @@ def main() -> None:
         print(f"[{i}/{len(specs)}] {'PASS' if r['ok'] else 'FAIL'} {r['seconds']:4d}s  "
               f"{r.get('samples_per_s', '-')!s:>7}/s  {spec}  {r['note']}", flush=True)
     if not args.skip_converge:
-        for model in ("resnet50", "bert"):
-            for variant in ("baseline", "final"):
-                spec = f"configs/{model}/{variant}.toml"
-                if args.only and args.only not in spec:
-                    continue
-                r = converge_smoke(spec, args.timeout)
-                results.append(r)
-                print(f"{'PASS' if r['ok'] else 'FAIL'} {r['seconds']:4d}s  {r['config']}  {r['note']}", flush=True)
+        for variant in ("baseline", "final"):
+            spec = f"configs/resnet50/{variant}.toml"
+            if args.only and args.only not in spec:
+                continue
+            r = converge_smoke(spec, args.timeout)
+            results.append(r)
+            print(f"{'PASS' if r['ok'] else 'FAIL'} {r['seconds']:4d}s  {r['config']}  {r['note']}", flush=True)
 
     passed = sum(r["ok"] for r in results)
     lines = ["# Smoke gate summary", "",

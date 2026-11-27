@@ -13,8 +13,8 @@ Scope: Project 1 (training optimisation) + Project 5 (data pipeline). Plans:
 **Timing vs profiling.** This runbook produces the *timing*: the `stages` suite runs every stage 5 times, and
 `analysis.tables` turns that into each change's speedup.
 *Profiling* (the evidence for why a stage is faster) uses Nsight Systems, Nsight Compute, RAMMap and py-spy:
-one `tools\capture.bat` command per capture, then the GUI, following [GUIDE_resnet50.md](GUIDE_resnet50.md) and
-[GUIDE_bert.md](GUIDE_bert.md). Each section below says which captures belong to it.
+one `tools\capture.bat` command per capture, then the GUI, following [GUIDE_resnet50.md](GUIDE_resnet50.md).
+Each section below says which captures belong to it.
 
 **Conventions**
 - Run everything from the repo root in PowerShell. If `uv` is not on PATH yet, use
@@ -64,30 +64,26 @@ and `results/figures/<machine>/`. `hpc.bench` skips only the runs measured **on 
 ## 1. Finish the baseline (Step 1) — ~1.5 h attended + ~2 h unattended
 
 Already measured (do not redo): baseline throughput + stall ladder (`results/raw/<machine>/step1_*.csv`),
-torch.profiler + HTA (`results/profiles/<machine>/baseline/*/torch/`), padding stats (`results/raw/<machine>/padding.csv`,
-`padding_lengths.csv`; regenerate with `uv run python -m tools.mb_padding`).
+torch.profiler + HTA (`results/profiles/<machine>/baseline/*/torch/`).
 
 | # | What | Command | Time | Output |
 |---|---|---|---|---|
 | 1.1 | Baseline profile, ResNet-50 (nsys, ncu top-3, RAMMap standby screenshot, py-spy) | `tools\capture.bat -Stage baseline -Tool nsys`, then `-Tool ncu`, `-Tool pyspy`; [GUIDE_resnet50.md](GUIDE_resnet50.md) §4, §5, §7a, §8 | ~20 min | `results/profiles/<machine>/baseline/resnet50/<tool>/<stamp>/` |
-| 1.2 | Same for BERT (nsys, ncu top-3) | `tools\capture.bat -Model bert -Stage baseline -Tool nsys`, then `-Tool ncu`; [GUIDE_bert.md](GUIDE_bert.md) §4, §5 | ~10 min | `results/profiles/<machine>/baseline/bert/...` |
 | 1.3 | CPU multithreading: thread-scaling curve + Amdahl fit | `uv run python -m tools.mb_cpu_threads` | ~15 min | `results/raw/<machine>/cpu_threads.csv`, `ceilings.json` |
 | 1.4 | Max batch per precision (memory efficiency) | see block below | ~15 min | `results/raw/<machine>/max_batch.csv` |
 | 1.5 | Convergence references (unattended) | see block below | ~2 h | `results/raw/<machine>/converge.csv` |
 | 1.6 | Cold-cache run (stall ladder S3), **elevated window** | `tools\capture.bat -Stage baseline -Tool cold -RamMap "D:\Software\RAMMap\RAMMap.exe"` ([GUIDE_resnet50.md](GUIDE_resnet50.md) §7b) | ~15 min | `results/raw/<machine>/step1_cold.csv`; pointer `results/profiles/<machine>/baseline/resnet50/cold/<stamp>/notes.md` |
 
 ```powershell
-# 1.4 max batch (ResNet already has fp32_ieee; BERT already has fp32_ieee)
+# 1.4 max batch (fp32_ieee is already measured)
 uv run python -m tools.max_batch --config configs/resnet50/baseline.toml --precision bf16
 uv run python -m tools.max_batch --config configs/resnet50/baseline.toml --precision bf16 --channels-last
-uv run python -m tools.max_batch --config configs/bert/baseline.toml --precision bf16
 
 # 1.5 convergence references: start before leaving the laptop (nothing else may run)
-uv run python -m hpc.train --config configs/resnet50/baseline.toml --mode converge --epochs 5; `
-uv run python -m hpc.train --config configs/bert/baseline.toml --mode converge --epochs 3
+uv run python -m hpc.train --config configs/resnet50/baseline.toml --mode converge --epochs 5
 ```
 
-**Check after 1.1/1.2**: each capture folder has its screenshots, `nsys_*.csv` / `ncu_details_*.csv` and a
+**Check after 1.1**: each capture folder has its screenshots, `nsys_*.csv` / `ncu_details_*.csv` and a
 `notes.md` with the numbers the guide's §6 asks for (load share, GPU busy %, kernels/step, syncs/step, top-3
 kernels, tensor pipe %). If ncu prints `ERR_NVGPUCTRPERM`, redo the Control Panel step in §0.
 
@@ -130,26 +126,24 @@ uv run python -m hpc.train --config configs/resnet50/stage4b_compile.toml --mode
 uv run python -m hpc.train --config configs/resnet50/stage4b_compile.toml --mode bench --suite calibrate --set compute.compile=reduce-overhead
 ```
 If reduce-overhead is clearly faster (>3 %) and stable, set `compile = "reduce-overhead"` in
-`configs/resnet50/stage4b_compile.toml` (and the same check for `configs/bert/stage4b_compile.toml`).
+`configs/resnet50/stage4b_compile.toml`.
 Record the decision in the notes. Then commit.
 
 ---
 
-## 3. The stages suite: every stage, one at a time — ~10 min per stage (~3.5–4 h for all 21)
+## 3. The stages suite: every stage, one at a time — ~10 min per stage (~2 h for all 11)
 
-`configs/suites/stages.toml` holds every stage of both models in ladder order (ResNet baseline, 1a, 1b, 2a, 2b, 3a,
-3b, 3c, 4a, 4b, 4c; BERT baseline, 2a, 3a, 3b, 3c, 4a, 4b, 4c, 5a, 5b). Each stage runs **5 times**, each a fresh
+`configs/suites/stages.toml` holds every ResNet-50 stage in ladder order (baseline, 1a, 1b, 2a, 2b, 3a, 3b, 3c, 4a,
+4b, 4c). Each stage runs **5 times**, each a fresh
 process that warms up to steady clocks and then times a 60 s window of ≥ 100 steps. A stage's speed is the median of
 its 5 runs.
 - **What one change bought** = its median ÷ the median of the stage its toml `inherits` (the "before"): `step x`.
-- **Where it stands overall** = ÷ its model's baseline: `vs baseline`.
+- **Where it stands overall** = ÷ the baseline: `vs baseline`.
 - The speed always comes from these runs, never from a profiled run (the profiler's overhead differs per stage).
 
 First prove the optimised pipelines feed the model the same data (seconds, no benchmarking). It checks GPU
-vs CPU normalisation, the shard and file splits, BERT padding/bucket token ids, and writes sample grids to
+vs CPU normalisation and the shard and file splits, and writes sample grids to
 `results/figures/<machine>/checks/` to look at. **Exit code 0 is required** before the suite numbers mean anything.
-Check 4 (BERT) loads SST-2 through pyarrow, so it fails while Smart App Control blocks pyarrow
-([GUIDE_bert.md](GUIDE_bert.md) §8).
 ```powershell
 uv run python -m tools.check_pipelines
 ```
@@ -159,7 +153,7 @@ uv run python -m tools.check_pipelines
 uv run python -m hpc.bench --suite stages --only resnet50/stage1a_workers     # 1. time it: 5 runs, ~10 min
 uv run python -m analysis.tables --stage resnet50/stage1a_workers             # 2. what did it buy?
 ```
-3. Profile it: [GUIDE_resnet50.md](GUIDE_resnet50.md) / [GUIDE_bert.md](GUIDE_bert.md) §2. The nsys capture's
+3. Profile it: [GUIDE_resnet50.md](GUIDE_resnet50.md) §2. The nsys capture's
    `notes.md` opens with the same speedup and the profile numbers next to the previous stage's.
 4. Figures for its analysis PDF: `uv run python -m analysis.stage_figures resnet50/stage1a_workers` (the same 20
    figures for every stage: this stage and every stage it inherits, from `stages.csv`, the `*_cold.csv` runs,
@@ -170,7 +164,7 @@ uv run python -m analysis.tables --stage resnet50/stage1a_workers             # 
    in the module docstring; 16-20 are the latency, batch-scaling, cost and Amdahl curves; `--price-per-hour X` adds
    money per epoch to `18_cost.png`; machine figures such as PCIe and thermal stay in `analysis.plots machine`) and `figures.md` (the numbers behind each figure, for the captions). **Done when** the figures
    render and `figures.md` matches `analysis.tables --stage`. A figure without inputs (e.g. cold cache for a stage
-   never run cold, loader supply for BERT) is skipped with a message.
+   never run cold) is skipped with a message.
 5. Next stage. Runs already in `results/raw/<machine>/stages.csv` are skipped, so `--only` runs just the new stage's 5 repeats.
    `--dry-run` shows what would run.
 
@@ -196,11 +190,10 @@ Write the **"why ~1.8× and not 2×"** analysis from `stage3b_tf32` → `stage3c
 (`uv run python -m tools.query_results --suite stages --config resnet50/stage3b resnet50/stage3c --cols samples_per_s fwd_ms_mean bwd_ms_mean opt_ms_mean --summary`),
 and the GEMM/conv vs element-wise time shares from the `stage3c_bf16` nsys capture.
 
-While Smart App Control is on, the compile stages (4b, 4c) and every BERT stage fail ([GUIDE_bert.md](GUIDE_bert.md)
-§8). The suite records the failures and carries on; once it's off, the same command runs only what is missing.
+While Smart App Control is on, the compile stages (4b, 4c) fail ([GUIDE_resnet50.md](GUIDE_resnet50.md) §9). The suite records the failures and carries on; once it's off, the same command runs only what is missing.
 
-**Done when**: 21 stages × 5 runs in `results/raw/<machine>/stages.csv`, `run_cv` ≤ ~3 % for every stage, the drift check
-agrees, every stage profiled per the guides' §6, `results/notes/stages.md` written (per stage: its `step x` and what the
+**Done when**: 11 stages × 5 runs in `results/raw/<machine>/stages.csv`, `run_cv` ≤ ~3 % for every stage, the drift check
+agrees, every stage profiled per the guide's §6, `results/notes/stages.md` written (per stage: its `step x` and what the
 profile shows) → commit, `git tag v1-stages`.
 
 ---
@@ -220,16 +213,13 @@ uv run python -m analysis.tables --suite final_matrix
 
 ## 5. Final: "after" profiles, convergence, figures — ~1.5 h attended + ~2 h unattended
 
-The **"after" profiles**: `tools\capture.bat -Stage final -Tool nsys` / `-Tool ncu` (and `-Model bert`), the same
-captures and screenshots as the baseline ([GUIDE_resnet50.md](GUIDE_resnet50.md) and [GUIDE_bert.md](GUIDE_bert.md),
-§4–§5; use ncu's *Add Baseline* for kernels). The whole-ladder before/after:
+The **"after" profiles**: `tools\capture.bat -Stage final -Tool nsys` / `-Tool ncu`, the same
+captures and screenshots as the baseline ([GUIDE_resnet50.md](GUIDE_resnet50.md) §4–§5; use ncu's *Add Baseline* for kernels). The whole-ladder before/after:
 `tools\capture.bat -Stage final -Tool compare -Against baseline`. Then:
 ```powershell
 uv run python -m hpc.train --config configs/resnet50/final.toml --mode converge --epochs 5 --seed 0
 uv run python -m hpc.train --config configs/resnet50/final.toml --mode converge --epochs 5 --seed 1
-uv run python -m hpc.train --config configs/bert/final.toml --mode converge --epochs 3 --seed 0
-uv run python -m hpc.train --config configs/bert/final.toml --mode converge --epochs 3 --seed 1
-uv run python -m analysis.tables                   # every stage: step x and vs baseline, per model
+uv run python -m analysis.tables                   # every stage: step x and vs baseline
 uv run python -m analysis.plots
 ```
 **Done when**: every figure in `results/figures/<machine>/` renders and has been looked at, final accuracy is
@@ -239,8 +229,8 @@ within ±1 pp of the baseline reference, `results/notes/final.md` written → co
 
 ## 6. Profile any stage, any time
 
-`tools\capture.bat [-Model bert] -Stage <any config in configs/<model>/> -Tool nsys|ncu|pyspy|recompiles`, then the
-GUI steps of [GUIDE_resnet50.md](GUIDE_resnet50.md) or [GUIDE_bert.md](GUIDE_bert.md) §4–§5. Every capture gets its
+`tools\capture.bat -Stage <any config in configs/resnet50/> -Tool nsys|ncu|pyspy|recompiles`, then the
+GUI steps of [GUIDE_resnet50.md](GUIDE_resnet50.md) §4–§5. Every capture gets its
 own time-stamped folder (`results/profiles/<machine>/<stage>/<model>/<tool>/<stamp>/`) with `notes.md`, so repeat as often as
 needed. `-DryRun` shows the commands without running them. `tools\capture.bat -Stage <stage> -Tool compare` re-prints a
 capture's "Before -> after" (e.g. once its suite runs have finished) and saves it as `compare.md` in that capture's
@@ -250,10 +240,8 @@ suite: `uv run python -m hpc.train --config configs/resnet50/final.toml --mode b
 ## 7. Switching scope
 
 - **Project 1 only**: edit `configs/resnet50/stage3a_nosync.toml` → `inherits = "stage1b_prefetch.toml"`, and
-  remove `stage2a_uint8_gpu` / `stage2b_shards` from `configs/suites/stages.toml` (and BERT's `stage2a_pretokenized` only
-  if 3a is re-pointed too). Everything else is unchanged.
-- **Project 5 only**: time only stages 0–2 in §3 (`--only resnet50/baseline resnet50/stage1 resnet50/stage2
-  bert/baseline bert/stage2`), then §4 (`final_matrix`); the compute stages become optional.
+  remove `stage2a_uint8_gpu` / `stage2b_shards` from `configs/suites/stages.toml`. Everything else is unchanged.
+- **Project 5 only**: time only stages 0–2 in §3 (`--only resnet50/baseline resnet50/stage1 resnet50/stage2`), then §4 (`final_matrix`); the compute stages become optional.
 
 ## 8. Time budget
 
@@ -261,10 +249,10 @@ suite: `uv run python -m hpc.train --config configs/resnet50/final.toml --mode b
 |---|---|---|
 | 1 Baseline (without its profiles) | ~45 min | ~2 h (convergence) |
 | 2 Calibrate | ~40 min | — |
-| 3 Stages suite (21 stages × 5 runs; ~10 min per stage) | ~30 min | ~3.5–4 h (overnight, or ~10 min per stage while profiling) |
+| 3 Stages suite (11 stages × 5 runs; ~10 min per stage) | ~30 min | ~2 h (overnight, or ~10 min per stage while profiling) |
 | 4 Data × compute matrix | ~5 min | ~1 h |
 | 5 Final (without its profiles) | ~45 min | ~2 h (convergence) |
-| Profiling, all stages (the two guides) | ~2–2.5 h | — |
+| Profiling, all stages (the guide) | ~2–2.5 h | — |
 | **Total** | **~5 h** | **~9 h** (fits in 2 nights) |
 
 ## 9. Troubleshooting
@@ -276,9 +264,9 @@ suite: `uv run python -m hpc.train --config configs/resnet50/final.toml --mode b
 | `tools\capture.bat`: `ERROR: no report was written` | Pre-flight failed (see the row above) or the training crashed. Reproduce without a profiler: `uv run python -m tools.profile_run --config <cfg> --steps 3 --warmup-s 10`. |
 | `tools\capture.bat -Tool ncu`: `WARNING: no report for '<stem>'` | The stem matched nothing (cuDNN autotuning or Triton changed the exact name). ncu prints the kernel names it saw: pick a shorter stem from that list (guide §5). |
 | `running scripts is disabled on this system` | Run `tools\capture.bat`, not `tools\capture.ps1`. |
-| `ImportError … pyarrow … An Application Control policy has blocked this file` (all BERT runs) or `InductorError: … DLL load failed while importing cuda_utils` (every `torch.compile` stage, both models) | Smart App Control blocks unsigned DLLs: pyarrow's, and the launcher Triton builds at run time. Only turning Smart App Control off fixes both; details in [GUIDE_bert.md](GUIDE_bert.md) §8. |
+| `InductorError: … DLL load failed while importing cuda_utils` (every `torch.compile` stage) | Smart App Control blocks the unsigned launcher DLL Triton builds at run time. Only turning Smart App Control off fixes it; details in [GUIDE_resnet50.md](GUIDE_resnet50.md) §9. |
 | `torch.compile` errors after a driver/PyTorch change | Delete `%USERPROFILE%\.cache\hpc-train-opt\` (Inductor + Triton caches) and rerun. |
-| CUDA out of memory | Batch sizes are fixed (ResNet 64, BERT 32) and fit; close other GPU apps (`nvidia-smi`). |
+| CUDA out of memory | The batch size is fixed (64) and fits; close other GPU apps (`nvidia-smi`). |
 | A run is ~3x slower than its neighbours | Check the row's `power_limit_mean_w` / `cpu_pct_mean`: something else was using the CPU. Delete the row and re-run the suite (it resumes). |
 | Network down | Fine: all data, weights and caches are local; runs are forced offline. |
 | `analysis.plots` skips a figure | Its input CSV does not exist yet — the message names the missing file. |

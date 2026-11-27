@@ -4,7 +4,7 @@
 
 .DESCRIPTION
     Start it through tools\capture.bat. That works from cmd and from PowerShell, and it bypasses the execution
-    policy that blocks .ps1 files on this machine. Walkthroughs: docs\GUIDE_resnet50.md, docs\GUIDE_bert.md.
+    policy that blocks .ps1 files on this machine. Walkthrough: docs\GUIDE_resnet50.md.
 
         tools\capture.bat -Stage baseline -Tool nsys
         tools\capture.bat -Stage baseline -Tool ncu            # lists the top kernels of the stage's latest nsys capture
@@ -12,11 +12,10 @@
         tools\capture.bat -Stage baseline -Tool pyspy
         tools\capture.bat -Stage baseline -Tool cold -RamMap "D:\Software\RAMMap\RAMMap.exe"
                                                                # elevated window: a cold-cache BENCHMARK, not a profile
-        tools\capture.bat -Model bert -Stage stage5a_dynamic_pad -Tool recompiles   # torch.compile recompiles, no profiler
+        tools\capture.bat -Stage stage4b_compile -Tool recompiles   # torch.compile recompiles, no profiler
         tools\capture.bat -Tool summary -Path results\profiles\<machine>\baseline\resnet50\nsys\20261025-0938
         tools\capture.bat -Stage stage1a_workers -Tool compare        # what this stage changed vs the previous one
         tools\capture.bat -Stage final -Tool compare -Against baseline
-        tools\capture.bat -Model bert -Stage stage3c_bf16 -Tool nsys
 
     Each capture gets a new folder results\profiles\<machine>\<stage>\<model>\<tool>\<yyyyMMdd-HHmm>\ (<machine> is
     python -m hpc.machine: each machine profiles and compares only its own captures and runs) holding raw\ (the
@@ -33,7 +32,7 @@
 #>
 [CmdletBinding(PositionalBinding = $false)]
 param(
-    [ValidateSet("resnet50", "bert")][string]$Model = "resnet50",
+    [ValidateSet("resnet50")][string]$Model = "resnet50",
     [string]$Stage = "",
     [Parameter(Mandatory = $true)][ValidateSet("nsys", "ncu", "pyspy", "cold", "recompiles", "summary", "compare")][string]$Tool,
     [string]$Against = "",
@@ -152,7 +151,6 @@ function Get-TargetArgs([int]$nSteps = $script:Steps, [int]$nWarmup = $script:Wa
 }
 
 function Invoke-WarmCache {
-    if ($Model -ne "resnet50") { return "n/a (SST-2 is a few MB and always cached)" }
     if ($NoWarmCache) { return "NOT warmed (-NoWarmCache)" }
     $rc = Invoke-Native $script:Uv @("run", "python", "-m", "tools.warm_cache")
     if ($rc -ne 0) { throw "tools.warm_cache failed" }
@@ -569,7 +567,6 @@ function Invoke-PySpy {
 }
 
 function Invoke-Cold {
-    if ($Model -ne "resnet50") { throw "cold-cache runs are for ResNet-50 only: SST-2 always sits in RAM" }
     $suiteName = $Suite
     if (-not $suiteName) { if ($Stage -eq "baseline") { $suiteName = "step1_cold" } else { $suiteName = "step2_cold" } }
     $principal = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()

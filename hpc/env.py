@@ -119,7 +119,7 @@ def fingerprint() -> dict:
         "cudnn": torch.backends.cudnn.version(),
         **git_state(),
     }
-    for mod in ("torchvision", "triton", "timm", "transformers", "datasets"):
+    for mod in ("torchvision", "triton", "timm"):
         try:
             fp[mod] = __import__(mod).__version__
         except Exception:
@@ -241,13 +241,6 @@ def _smoke_compile_cnn():
     return _compile_check(model, torch.randn(16, 3, 64, 64, device="cuda"))
 
 
-def _smoke_compile_transformer():
-    import torch
-    from torch import nn
-    model = nn.TransformerEncoderLayer(256, 4, 1024, batch_first=True).cuda().eval()
-    return _compile_check(model, torch.randn(8, 128, 256, device="cuda"))
-
-
 def _smoke_power_under_load():
     """Load the GPU for ~6 s and check the power sensor reports something plausible."""
     import torch
@@ -280,7 +273,6 @@ SMOKE_TESTS = [
     ("precision_api", _smoke_precision_api),
     ("bf16_matmul", _smoke_bf16_matmul),
     ("compile_cnn", _smoke_compile_cnn),
-    ("compile_transformer", _smoke_compile_transformer),
     ("power_under_load", _smoke_power_under_load),
     ("nsight_tools", _smoke_tools),
 ]

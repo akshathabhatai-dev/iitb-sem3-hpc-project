@@ -55,8 +55,6 @@ def compute(suite: str, baselines: list[str] | None = None) -> pd.DataFrame:
     df["config"] = df["config_file"].map(config_name)
     g = df.groupby("config", sort=False)
     out = g[[c for c in COLUMNS if c in df]].median()
-    if "useful_tokens_per_s" in df and df["useful_tokens_per_s"].notna().any():
-        out["useful_tokens_per_s"] = g["useful_tokens_per_s"].median()
     out.insert(0, "runs", g.size())
     out.insert(1, "plateau", g["plateau_reached"].mean())
     out["thr_min"] = g["samples_per_s"].min()
@@ -145,8 +143,6 @@ def stage_report(suite: str, stage: str) -> str:
     def thr(x, name):
         cv = f"{x['run_cv']:.1%}" if pd.notna(x["run_cv"]) else "n/a"
         s = f"{x['samples_per_s']:.1f} ({int(x['runs'])} runs, cv {cv})"
-        if "useful_tokens_per_s" in out and pd.notna(x.get("useful_tokens_per_s")):
-            s += f", {x['useful_tokens_per_s']:,.0f} useful tokens/s"
         return f"`{name}` {s}"
 
     lines = [f"Suite `{suite}` on machine `{machine_id()}`, median samples/s over the repeats "

@@ -1,4 +1,4 @@
-"""Profiling target that Nsight Systems and Nsight Compute launch (docs/GUIDE_resnet50.md, docs/GUIDE_bert.md).
+"""Profiling target that Nsight Systems and Nsight Compute launch (docs/GUIDE_resnet50.md).
 
 Start it with the BASE interpreter through tools/venv_exec.py, never via `uv run` or the venv python.exe
 (a launcher: the profiler would see the launcher, and Nsight drops the variable it relies on):

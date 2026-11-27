@@ -2,7 +2,7 @@
 
 What a profile, a timeline row or a kernel metric *means*, distilled from the course revision notes and mapped onto
 this project's captures and stages. The **how** (commands, GUI clicks, screenshots) is in
-[GUIDE_resnet50.md](GUIDE_resnet50.md) / [GUIDE_bert.md](GUIDE_bert.md); **timing** is in [RUNBOOK.md](RUNBOOK.md).
+[GUIDE_resnet50.md](GUIDE_resnet50.md); **timing** is in [RUNBOOK.md](RUNBOOK.md).
 
 How to use this file:
 - Explaining a capture, a `notes.md` number or a stage's speedup: start here, cite the source key (e.g. `L5 §8.2`).
@@ -119,11 +119,11 @@ range on the CUDA HW row is the GPU-projected time; on the thread row it is CPU 
 
 | Symptom | Diagnosis | Fix (one at a time) | Seen in this project as | Stages |
 |---|---|---|---|---|
-| GPU idle, CPU busy | input-bound (host-to-device starvation) | prefetch, more loader workers, pinned memory | white gaps under each `load`; CPU (22) busy in the gaps | ResNet 1a, 1b, 2a, 2b; BERT 2a |
+| GPU idle, CPU busy | input-bound (host-to-device starvation) | prefetch, more loader workers, pinned memory | white gaps under each `load`; CPU (22) busy in the gaps | 1a, 1b, 2a, 2b |
 | GPU utilisation fluctuating, loader share high | I/O starvation | more loaders, prefetch, cache, faster storage path | `data_wait_frac`; cold runs (guide §7b) | 1a, 1b, 2b |
 | GPU idle *and* CPU idle (waiting) | synchronisation- or launch-overhead-bound | fewer syncs, larger kernels | long `cudaStreamSynchronize` in *CUDA API*; short gaps between kernels | 3a |
 | Many tiny kernels on the timeline | launch-overhead-bound | larger batches, fuse | kernels/step in `notes.md`, n·t_launch vs GPU time | 4b, 4c |
-| Low FLOP/s with high memory bandwidth | memory-bound (low I) | fuse kernels, locality, keep data resident, lower precision | elementwise / BatchNorm / LayerNorm kernels; ncu SOL memory-high | 3c, 4a, 4b; BERT 4a |
+| Low FLOP/s with high memory bandwidth | memory-bound (low I) | fuse kernels, locality, keep data resident, lower precision | elementwise / BatchNorm / LayerNorm kernels; ncu SOL memory-high | 3c, 4a, 4b |
 | High FLOP/s near the compute roof | compute-bound | lower / mixed precision, tensor cores, fewer FLOPs | conv / GEMM kernels; ncu SOL compute-high | 3b, 3c |
 | 100 % utilisation, low FLOP/s | many small memory-bound kernels | fuse, enlarge; stop trusting utilisation | high *SMs Active* but low `pct_of_measured_peak` | 4b |
 | First step far slower | warm-up, not a bottleneck | discard it | compile / autotune step before `profiled` | — |
@@ -318,16 +318,12 @@ direction: guide §6.
 | ResNet 1b `prefetch` | pinned memory + a side stream make the copy asynchronous so it overlaps compute (L3 §14.2, P §20); the compute stream waits only for its own batch's copy (§5 "a second stream is not yet overlap") | copies leave stream 7; data-wait ~0; the copy runs under the next step's kernels; the step boundary keeps only the < 1 ms `loss.item()` round trip (GPU busy 98.2 → 99.1 %) |
 | ResNet 2a `uint8_gpu` | move fewer bytes (4× smaller batch over PCIe) and move normalisation onto the GPU (L3 §14 golden rule) | H2D size /4; less CPU time per image |
 | ResNet 2b `shards` | the I/O wall: a few large sequential reads instead of one file per image, and pre-resized JPEGs (less to decode) (W1 §6.3, L5 §7.3) | warm ≈ same while loading is already hidden behind compute; cold runs much faster (guide §7b) |
-| 3a `nosync` (both) | the `.item()` trap removed; the CPU can run ahead like the "waiter at the ticket rail" (L3 §14.2, L4 §3.1). ResNet also turns on `cudnn.benchmark`: cuDNN times every algorithm per convolution shape instead of picking by heuristic | `cudaStreamSynchronize` blocks disappear; the sync alone is a small gain (~1 ms/step) once loading already overlaps. ResNet: the backward conv kernels change (generic `wgrad_alg0`/`dgrad` → GEMM-based) and carry almost all of the measured 1.10x (RTX 4060 laptop, 2026-11-16) |
-| 3b `tf32` (both) | tensor cores for FP32-range matmuls and convs (W1 §3.4, L5 §5.4 "specialised circuitry") | *Tensor Active* lights up; conv/GEMM kernel names change; fwd/bwd shrink |
-| 3c `bf16` (both) | lower precision raises the compute roof and halves bytes for memory-bound kernels (L5 §5.4); below 2× (L3 "1.8×") and only on the share it touches (Amdahl) | the largest compute gain; elementwise kernels also faster (half the bytes) |
+| 3a `nosync` | the `.item()` trap removed; the CPU can run ahead like the "waiter at the ticket rail" (L3 §14.2, L4 §3.1). It also turns on `cudnn.benchmark`: cuDNN times every algorithm per convolution shape instead of picking by heuristic | `cudaStreamSynchronize` blocks disappear; the sync alone is a small gain (~1 ms/step) once loading already overlaps. The backward conv kernels change (generic `wgrad_alg0`/`dgrad` → GEMM-based) and carry almost all of the measured 1.10x (RTX 4060 laptop, 2026-11-16) |
+| 3b `tf32` | tensor cores for FP32-range matmuls and convs (W1 §3.4, L5 §5.4 "specialised circuitry") | *Tensor Active* lights up; conv/GEMM kernel names change; fwd/bwd shrink |
+| 3c `bf16` | lower precision raises the compute roof and halves bytes for memory-bound kernels (L5 §5.4); below 2× (L3 "1.8×") and only on the share it touches (Amdahl) | the largest compute gain; elementwise kernels also faster (half the bytes) |
 | ResNet 4a `channels_last` | NHWC is the layout the tensor-core conv kernels want; layout transposes disappear (L3 §6.3) | fewer format-conversion kernels; fwd/bwd down |
-| BERT 4a `sdpa` | one fused attention kernel instead of several memory-bound ones (L5 §5.4 fusion) | fewer attention kernels; memory traffic down |
-| 4b `compile` (both) | kernel fusion of memory-bound elementwise / norm chains (L5 §5.4 "two loops into one"; P §21.1) | kernels/step drop; elementwise share falls; first step much slower (compile = warm-up) |
-| 4c `fused_opt` (both) | fewer optimizer kernels. At baseline `opt` is ~1 % of the step: the "chai" (P §1.2); it matters only once everything else has shrunk | `opt` range shrinks |
-| BERT 2a `pretokenized` | remove CPU work from the step (tokenise the split once) instead of repeating it every batch, plus 2 workers | CPU gaps shrink |
-| BERT 5a `dynamic_pad` (alternative to 5b; both build on 4c) | padding is wasted arithmetic: pad each batch to its longest sequence, rounded up to a multiple of 8 for tensor cores (L3 §11 padding trade) | useful tokens/s up; padded fraction down; up to 16 shapes, so compile falls back to dynamic-shape kernels (recompiles, guide §7) |
-| BERT 5b `buckets` (alternative to 5a) | bucketing: length-sorted batches padded to the smallest of 16/32/64/128 (L4 §15 "bucketing") | little padding with only 4 static shapes (compile-friendly) |
+| 4b `compile` | kernel fusion of memory-bound elementwise / norm chains (L5 §5.4 "two loops into one"; P §21.1) | kernels/step drop; elementwise share falls; first step much slower (compile = warm-up) |
+| 4c `fused_opt` | fewer optimizer kernels. At baseline `opt` is ~1 % of the step: the "chai" (P §1.2); it matters only once everything else has shrunk | `opt` range shrinks |
 
 ## 9. One-line recall
 
