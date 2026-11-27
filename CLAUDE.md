@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-Training-throughput study on an 8 GB laptop GPU: ResNet-50 (timm) on Food-101 and BERT-base on SST-2. Every
+Training-throughput study on an 8 GB laptop GPU: ResNet-50 (timm) on Food-101. Every
 optimisation is a config file whose diff from its parent *is* the optimisation. Full command table: `README.md`.
 
 ## Skills (`.claude/skills/`): load the matching one instead of rereading code and docs
@@ -32,8 +32,10 @@ optimisation is a config file whose diff from its parent *is* the optimisation. 
 - Never change a measured rung in place: every optimisation is a new `configs/<model>/stage<N><letter>_<change>.toml` inheriting its parent.
 - Commit result CSVs; never commit large traces (`*.nsys-rep`, `*.ncu-rep`, torch traces).
 - Suites are for timing only; profiling is `tools\capture.bat` + the Nsight GUI, and no Python is re-added for what Nsight shows.
-- `docs/RUNBOOK.md` (timing) and `docs/GUIDE_resnet50.md` / `docs/GUIDE_bert.md` (profiling) are the evaluation procedure; keep them in sync.
+- `docs/RUNBOOK.md` (timing) and `docs/GUIDE_resnet50.md` (profiling) are the evaluation procedure; keep them in sync.
 - Step-1 diagnostics are removed except `configs/resnet50/step1/s0_replay_gpu.toml` (GPU-demand line of the final matrix); their settings live in `results/raw/<machine>/step1_*.csv` rows and git history. No overlay files: compose inline in suites.
+- BERT was removed (configs, `hpc/data/text.py`, `tools/mb_padding.py`, `docs/GUIDE_bert.md`, the `transformers` /
+  `datasets` deps); its measured rows, figures and profiles stay in `results/` and git history as records only.
 
 ## Architecture
 
@@ -57,9 +59,8 @@ optimisation is a config file whose diff from its parent *is* the optimisation. 
   cooldown gate between runs. `--only <substr>` keeps matching configs (how `stages` is timed one stage at a time).
   `analysis/tables.py` turns a suite into per-config medians, `step x` (vs the nearest ancestor in the suite, via
   `hpc.config.ancestors`) and `vs baseline`.
-- `hpc/data/`: `make_source(cfg, split)` returns `(cpu_iterator, to_device)` and dispatches on `run.model` to
-  `vision.py` (per-file JPEG / WebDataset shards / replay; `ToDevice` handles the uint8-on-GPU transfer and
-  normalisation; `StreamPrefetcher`) or `text.py` (on-the-fly vs pretokenized, `PadCollate`, `LengthBucketSampler`).
+- `hpc/data/`: `make_source(cfg, split)` returns `(cpu_iterator, to_device)` from `vision.py` (per-file JPEG /
+  WebDataset shards / replay; `ToDevice` handles the uint8-on-GPU transfer and normalisation; `StreamPrefetcher`).
   `Replay` reuses one real batch held on the GPU to measure GPU demand: random synthetic data draws more power on
   the power-capped GPU and runs at lower clocks.
 - `hpc/precision.py` maps `compute.precision` (`fp32_ieee`, `tf32`, `bf16`, `fp16`) to backend flags (only the new

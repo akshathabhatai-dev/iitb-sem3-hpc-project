@@ -1,5 +1,0 @@
-# Stage 3b (Number precision): TF32 tensor-core math for float32 GEMMs.
-inherits = "stage3a_nosync.toml"
-
-[compute]
-precision = "tf32"

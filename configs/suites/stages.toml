@@ -1,10 +1,10 @@
-# Every proposal stage of both models, 5 repeats each (~10 min per stage; ~3.5-4 h all at once).
+# Every ResNet-50 proposal stage, 5 repeats each (~10 min per stage; ~2 h all at once).
 # Measure it stage by stage while working through the guides (runs already in results/raw/stages.csv are skipped):
 #     uv run python -m hpc.bench --suite stages --only resnet50/baseline
 #     uv run python -m hpc.bench --suite stages --only resnet50/stage1a_workers
 #     uv run python -m analysis.tables --stage resnet50/stage1a_workers    # speedup vs the stage it inherits
 # or all at once, interleaved round-robin (best protection against drift): no --only.
-# Order = ladder order, each stage right after the one it inherits. BERT 5a and 5b are alternatives, both on 4c.
+# Order = ladder order, each stage right after the one it inherits.
 # final.toml is left out: it is identical to the last stage (same config hash).
 repeats = 5
 warm_cache = true
@@ -22,14 +22,4 @@ configs = [
   "configs/resnet50/stage4a_channels_last.toml",
   "configs/resnet50/stage4b_compile.toml",
   "configs/resnet50/stage4c_fused_opt.toml",
-  "configs/bert/baseline.toml",
-  "configs/bert/stage2a_pretokenized.toml",
-  "configs/bert/stage3a_nosync.toml",
-  "configs/bert/stage3b_tf32.toml",
-  "configs/bert/stage3c_bf16.toml",
-  "configs/bert/stage4a_sdpa.toml",
-  "configs/bert/stage4b_compile.toml",
-  "configs/bert/stage4c_fused_opt.toml",
-  "configs/bert/stage5a_dynamic_pad.toml",
-  "configs/bert/stage5b_buckets.toml",
 ]

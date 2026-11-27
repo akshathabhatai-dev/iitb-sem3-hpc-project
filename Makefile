@@ -1,8 +1,8 @@
 # Makefile: thin wrappers around the repo's commands (README.md "Running", docs/RUNBOOK.md).
 # GNU Make on Windows (choco install make). Run from the repo root. `make` or `make help` lists every target.
 #
-# Common parameters (override on the command line, e.g. `make bench-one MODEL=bert STAGE=stage3c_bf16`):
-#   MODEL   resnet50 | bert                                   (default resnet50)
+# Common parameters (override on the command line, e.g. `make bench-one STAGE=stage3c_bf16`):
+#   MODEL   resnet50 (the only model; the configs/<MODEL>/ folder and profile path segment)
 #   STAGE   config stem in configs/<MODEL>/, e.g. stage2b_shards (default baseline)
 #   CONFIG  full config path or inline composition; defaults to configs/$(MODEL)/$(STAGE).toml
 #           e.g. CONFIG="configs/resnet50/stage1b_prefetch.toml + configs/resnet50/stage4a_channels_last.toml[compute]"
@@ -24,7 +24,7 @@ CONFIG ?= configs/$(MODEL)/$(STAGE).toml
 _FORCE  = $(if $(FORCE),--force)
 
 .PHONY: help sync lock export-reqs data shards env-check preflight record-reference fingerprint warm-cache \
-        mb-roofline mb-pcie mb-decode mb-thermal mb-cpu-threads mb-padding mb-loader machine max-batch \
+        mb-roofline mb-pcie mb-decode mb-thermal mb-cpu-threads mb-loader machine max-batch \
         smoke-configs check-pipelines bench-one suite converge \
         query query-list query-cols tables plots \
         capture nsys ncu pyspy cold recompiles capture-summary profile-run
@@ -51,7 +51,7 @@ lock:
 export-reqs:
 	$(UV) export --frozen > requirements.lock
 
-## data              Download Food-101, SST-2 and model weights into data/ (isolated mode, python -I).
+## data              Download Food-101 and the ResNet-50 weights into data/ (isolated mode, python -I).
 ##   params: ARGS="--skip-food101" | "--skip-hf" | "--data-dir D:\data"
 ##   usage:  make data
 data:
@@ -119,12 +119,6 @@ mb-thermal:
 mb-cpu-threads:
 	$(PY) -m tools.mb_cpu_threads $(if $(THREADS),--threads $(THREADS)) $(if $(BATCH),--batch-size $(BATCH)) $(if $(MIN_S),--min-s $(MIN_S)) $(ARGS)
 
-## mb-padding        BERT padding waste per padding policy (SST-2, CPU only).
-##   params: BATCH=32, SEED=0
-##   usage:  make mb-padding
-mb-padding:
-	$(PY) -m tools.mb_padding $(if $(BATCH),--batch-size $(BATCH)) $(if $(SEED),--seed $(SEED)) $(ARGS)
-
 ## mb-loader         Loader supply (img/s) vs num_workers for one ResNet-50 config.
 ##   params: STAGE / CONFIG, WORKERS="0 2 4 8 16", SECONDS=30, SKIP_STALL=1, FORCE=1
 ##   usage:  make mb-loader STAGE=stage2b_shards SKIP_STALL=1
@@ -144,7 +138,7 @@ max-batch:
 ## ===== Functional checks ====================================================================
 ## smoke-configs     Smoke-test every config (the functional gate; run after any code/config change).
 ##   params: ONLY=<substring of config path>, SKIP_CONVERGE=1, KEEP=1, TIMEOUT=900
-##   usage:  make smoke-configs ONLY=bert/stage5
+##   usage:  make smoke-configs ONLY=resnet50/stage4
 smoke-configs:
 	$(PY) -m tools.smoke_configs $(if $(ONLY),--only $(ONLY)) $(if $(SKIP_CONVERGE),--skip-converge) $(if $(KEEP),--keep) $(if $(TIMEOUT),--timeout $(TIMEOUT)) $(ARGS)
 
@@ -156,7 +150,7 @@ check-pipelines:
 ## ===== Benchmarks ===========================================================================
 ## bench-one         One benchmark run of a config -> results/raw/$(SUITE).csv.
 ##   params: MODEL / STAGE / CONFIG, SUITE=adhoc, REPEAT=0, SET="bench.window_s=20 data.num_workers=4", FORCE=1
-##   usage:  make bench-one MODEL=bert STAGE=stage3c_bf16
+##   usage:  make bench-one STAGE=stage3c_bf16
 bench-one:
 	$(PY) -m hpc.train --config "$(CONFIG)" --mode bench --suite $(or $(SUITE),adhoc) $(if $(REPEAT),--repeat $(REPEAT)) $(if $(SET),--set $(SET)) $(_FORCE) $(ARGS)
 
@@ -169,15 +163,15 @@ suite:
 	$(PY) -m hpc.bench --suite $(SUITE) $(if $(ONLY),--only $(ONLY)) $(if $(REPEATS),--repeats $(REPEATS)) $(if $(DRY_RUN),--dry-run) $(_FORCE) $(ARGS)
 
 ## converge          Convergence run with an LR schedule -> results/raw/converge.csv.
-##   params: MODEL / STAGE / CONFIG, EPOCHS (default 5 resnet50, 3 bert), SEED=0, EVAL_SUBSET=5000 (0 = full),
+##   params: MODEL / STAGE / CONFIG, EPOCHS (default 5), SEED=0, EVAL_SUBSET=5000 (0 = full),
 ##           MAX_STEPS / EVAL_LIMIT (smoke only), SET="...", FORCE=1
 ##   usage:  make converge STAGE=final SEED=1
 converge:
-	$(PY) -m hpc.train --config "$(CONFIG)" --mode converge --epochs $(or $(EPOCHS),$(if $(filter bert,$(MODEL)),3,5)) $(if $(SEED),--seed $(SEED)) $(if $(EVAL_SUBSET),--eval-subset $(EVAL_SUBSET)) $(if $(MAX_STEPS),--max-steps $(MAX_STEPS)) $(if $(EVAL_LIMIT),--eval-limit $(EVAL_LIMIT)) $(if $(SET),--set $(SET)) $(_FORCE) $(ARGS)
+	$(PY) -m hpc.train --config "$(CONFIG)" --mode converge --epochs $(or $(EPOCHS),5) $(if $(SEED),--seed $(SEED)) $(if $(EVAL_SUBSET),--eval-subset $(EVAL_SUBSET)) $(if $(MAX_STEPS),--max-steps $(MAX_STEPS)) $(if $(EVAL_LIMIT),--eval-limit $(EVAL_LIMIT)) $(if $(SET),--set $(SET)) $(_FORCE) $(ARGS)
 
 ## ===== Results ==============================================================================
 ## query             Per-run rows + mean/spread per config from results/raw/<SUITE>.csv.
-##   params: SUITE (required), FILTER="resnet50/ bert/" (config substrings, OR), COLS="col1 col2", SUMMARY=1
+##   params: SUITE (required), FILTER="resnet50/stage3 resnet50/stage4" (config substrings, OR), COLS="col1 col2", SUMMARY=1
 ##   usage:  make query SUITE=stages FILTER=resnet50/ SUMMARY=1
 query:
 	$(if $(SUITE),,$(error SUITE is required, e.g. make query SUITE=stages))
@@ -197,7 +191,7 @@ query-cols:
 
 ## tables            Summary table + speedup per model for a suite -> results/summary/; with STAGE, only that stage's
 ##                   step x over the stage it inherits (analysis.tables --stage <MODEL>/<STAGE>).
-##   params: SUITE=stages (default) | final_matrix, STAGE=stage1a_workers, MODEL, BASELINE="resnet50/baseline bert/baseline"
+##   params: SUITE=stages (default) | final_matrix, STAGE=stage1a_workers, MODEL, BASELINE="resnet50/baseline"
 ##   usage:  make tables STAGE=stage1b_prefetch
 tables:
 	$(PY) -m analysis.tables --suite $(or $(SUITE),stages) $(if $(filter command line,$(origin STAGE)),--stage $(MODEL)/$(STAGE),$(if $(BASELINE),--baseline $(BASELINE))) $(ARGS)
@@ -214,7 +208,7 @@ plots:
 ##           AGAINST=<stage> (nsys/compare: the capture to compare with; default the nearest ancestor),
 ##           STEPS, WARMUP_S, SECONDS=30 / REPEATS=3 / CAP_SUITE (cold), RAMMAP=<path to RAMMap.exe> (cold),
 ##           PROFILE_PATH (summary), NO_WARM_CACHE=1, DRY_RUN=1, FORCE=1
-##   usage:  make capture TOOL=nsys MODEL=bert STAGE=stage3c_bf16
+##   usage:  make capture TOOL=nsys STAGE=stage3c_bf16
 capture:
 	$(if $(TOOL),,$(error TOOL is required, e.g. make capture TOOL=nsys))
 	tools\capture.bat -Tool $(TOOL) -Model $(MODEL) $(if $(filter summary,$(TOOL)),,-Stage $(STAGE)) $(if $(KERNELS),-Kernels $(KERNELS)) $(if $(STEPS),-Steps $(STEPS)) $(if $(WARMUP_S),-WarmupS $(WARMUP_S)) $(if $(SECONDS),-Seconds $(SECONDS)) $(if $(REPEATS),-Repeats $(REPEATS)) $(if $(CAP_SUITE),-Suite $(CAP_SUITE)) $(if $(AGAINST),-Against $(AGAINST)) $(if $(RAMMAP),-RamMap "$(RAMMAP)") $(if $(PROFILE_PATH),-Path "$(PROFILE_PATH)") $(if $(NO_WARM_CACHE),-NoWarmCache) $(if $(DRY_RUN),-DryRun) $(if $(FORCE),-Force) $(ARGS)
@@ -245,7 +239,7 @@ cold:
 
 ## recompiles        Count torch.compile recompiles for a stage (no profiler attached).
 ##   params: MODEL, STAGE
-##   usage:  make recompiles MODEL=bert STAGE=stage5a_dynamic_pad
+##   usage:  make recompiles STAGE=stage4b_compile
 recompiles:
 	@$(MAKE) --no-print-directory capture TOOL=recompiles
 

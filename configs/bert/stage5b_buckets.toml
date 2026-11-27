@@ -1,8 +1,0 @@
-# Stage 5b (Padding): length-sorted batches padded to the smallest of 16/32/64/128 --
-# minimal padding with only 4 static shapes (compile/CUDA-graph friendly).
-# Alternative to 5a; both build on stage 4c.
-inherits = "stage4c_fused_opt.toml"
-
-[data]
-padding = "buckets"
-buckets = [16, 32, 64, 128]

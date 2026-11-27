@@ -200,12 +200,6 @@ STEP1_RESNET = {
     "r0_naive": "S2  naive loader, warm cache",
     "d0_naive_1thread": "S2  naive, 1 intra-op thread (diag)",
 }
-STEP1_BERT = {
-    "s0_replay_gpu": "S0  real batch resident on GPU",
-    "s0_synthetic_gpu": "S0′ random batch resident on GPU",
-    "s1_replay_cpu": "S1  + H2D copy (pageable)",
-    "b0_naive": "S2  naive: tokenise per sample, pad 128",
-}
 
 
 def step1_frame() -> pd.DataFrame:
@@ -215,8 +209,8 @@ def step1_frame() -> pd.DataFrame:
     if not path.exists():
         return base
     rep = pd.read_csv(path)
-    naive = rep["config"].isin(["r0_naive", "b0_naive"])
-    return pd.concat([base[~base["config"].isin(["r0_naive", "b0_naive"])], rep], ignore_index=True) \
+    naive = rep["config"].isin(["r0_naive"])
+    return pd.concat([base[~base["config"].isin(["r0_naive"])], rep], ignore_index=True) \
         if naive.any() else pd.concat([base, rep], ignore_index=True)
 
 
@@ -224,41 +218,9 @@ def fig_step1() -> None:
     df = step1_frame()
     fig_step_breakdown(df[df["run.model"] == "resnet50"], STEP1_RESNET, "step1_resnet_breakdown",
                        "ResNet-50 baseline: where each training step goes")
-    fig_step_breakdown(df[df["run.model"] == "bert"], STEP1_BERT, "step1_bert_breakdown",
-                       "BERT-base baseline: where each training step goes")
 
 
 # ------------------------------------------------------------------ data pipeline
-
-def fig_padding() -> None:
-    """BERT: how much of the computed sequence is padding, per policy (+ SST-2 length histogram)."""
-    pol = pd.read_csv(raw_dir() / "padding.csv").drop_duplicates("policy", keep="last")
-    hist = pd.read_csv(raw_dir() / "padding_lengths.csv").drop_duplicates("tokens", keep="last")
-    labels = {"pad_to_128": "Pad every sentence to 128 (baseline)", "dynamic_x8": "Dynamic: batch max, ×8",
-              "buckets_16_32_64_128": "Length buckets 16/32/64/128"}
-    fig, (a1, a2) = plt.subplots(2, 1, figsize=(6.4, 5.2), gridspec_kw={"height_ratios": [1, 1.2]})
-    a1.bar(hist["tokens"], hist["sentences"], width=1.0, color=SLOTS[0])
-    a1.axvline(128, color=AXIS, linewidth=1)
-    a1.annotate("baseline pads everything to 128", (128, a1.get_ylim()[1] * 0.8), xytext=(-4, 0),
-                textcoords="offset points", ha="right", color=MUTED, fontsize=8)
-    a1.set_xlabel("Tokens per SST-2 sentence")
-    a1.set_ylabel("Sentences")
-    a1.set_title("SST-2 sentences are short: padding to 128 computes mostly [PAD]", loc="left")
-    y = np.arange(len(pol))
-    a2.barh(y, 100 * pol["compute_vs_pad128"], height=0.5, color=SLOTS[0])
-    for yi, (_, r) in zip(y, pol.iterrows()):
-        a2.annotate(f"{100 * r['compute_vs_pad128']:.0f}% of baseline token-compute · "
-                    f"{100 * r['padded_frac']:.0f}% padding · {int(r['distinct_shapes'])} shape(s)",
-                    (100 * r["compute_vs_pad128"], yi), xytext=(4, 0), textcoords="offset points",
-                    va="center", color=INK2, fontsize=8)
-    a2.set_yticks(y, [labels.get(p, p) for p in pol["policy"]])
-    a2.invert_yaxis()
-    a2.grid(axis="y", visible=False)
-    a2.set_xlim(0, 230)
-    a2.set_xlabel("Token positions computed, % of pad-to-128")
-    fig.tight_layout()
-    save(fig, "data_padding")
-
 
 def fig_supply_demand() -> None:
     """Loader supply (img/s vs workers) against the GPU's demand at each compute level."""
@@ -578,11 +540,9 @@ def _named(fn, *args):
 GROUPS = {
     "machine": [fig_roofline, fig_pcie, fig_decode, fig_thermal],
     "step1": [fig_step1],
-    "data": [fig_padding, fig_supply_demand, fig_worker_choice],
-    "final": [_named(fig_waterfall, "resnet50"), _named(fig_waterfall, "bert"), fig_matrix,
-              _named(fig_stall_before_after, "resnet50"), _named(fig_stall_before_after, "bert"), fig_variance,
-              _named(fig_time_to_accuracy, "resnet50"), _named(fig_time_to_accuracy, "bert"),
-              fig_max_batch, fig_cpu_threads],
+    "data": [fig_supply_demand, fig_worker_choice],
+    "final": [_named(fig_waterfall, "resnet50"), fig_matrix, _named(fig_stall_before_after, "resnet50"),
+              fig_variance, _named(fig_time_to_accuracy, "resnet50"), fig_max_batch, fig_cpu_threads],
 }
 
 

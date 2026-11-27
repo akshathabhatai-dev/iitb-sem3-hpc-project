@@ -9,8 +9,6 @@ dependencies = [
     "torchvision",
     "triton-windows<3.9; sys_platform == 'win32'",
     "timm",
-    "transformers",
-    "datasets",
     "webdataset",
     "pillow",
     "numpy",

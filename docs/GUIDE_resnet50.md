@@ -1,8 +1,7 @@
 # Profiling guide — ResNet-50
 
 How to profile every ResNet-50 stage with **Nsight Systems** (timeline), **Nsight Compute** (one kernel in depth),
-**RAMMap** (file cache) and **py-spy** (Python CPU time). One command per capture: `tools\capture.bat`. BERT has its
-own guide: [GUIDE_bert.md](GUIDE_bert.md). What the views and numbers *mean* in the course's terms (reading method,
+**RAMMap** (file cache) and **py-spy** (Python CPU time). One command per capture: `tools\capture.bat`. What the views and numbers *mean* in the course's terms (reading method,
 formulas, traps, each stage's concept): [PROFILING_CONCEPTS.md](PROFILING_CONCEPTS.md). The baseline done once, as
 questions and answers with the measured numbers: [QA_resnet50.md](QA_resnet50.md).
 
@@ -98,7 +97,7 @@ directly; it also means the commands are the same in cmd and in PowerShell.
 | `tools\capture.bat -Stage final -Tool compare -Against baseline` | the same against a stage of your choice: here, the whole ladder |
 | add `-DryRun` | prints every command it would run, runs nothing |
 
-Options: `-Model bert`; `-Steps N` (default 20 for nsys, 3 for ncu); `-WarmupS N` (default 45 for nsys, 20 for ncu, 60 is
+Options: `-Steps N` (default 20 for nsys, 3 for ncu); `-WarmupS N` (default 45 for nsys, 20 for ncu, 60 is
 better for the compile stages); `-Seconds N` (py-spy length); `-RamMap "<path to RAMMap.exe>"` (cold runs; default
 `D:\Software\RAMMap\RAMMap.exe`, this laptop's copy; quote paths that contain spaces); `-Repeats N` and `-Suite <name>`
 (cold runs; defaults 3 and `step1_cold` / `step2_cold`); `-Against <stage>` (compare: the stage to compare with); `-NoWarmCache`; `-Force` (skips pre-flight: dev only, the capture
@@ -451,7 +450,7 @@ Record the share of samples in decode / crop+resize / to-tensor / normalise in `
 | `ERROR: no config configs/resnet50/<x>.toml` | Typo in `-Stage`. The message lists the valid names. |
 | `hpc.env.PreflightError: Pre-flight failed: …`, then `ERROR: no report was written` | Plug in AC, set Power mode = Best performance, check with `uv run python -m hpc.env --preflight`. |
 | `ERROR: no report was written` without a pre-flight error | The training itself failed. Run it without a profiler to see why: `uv run python -m tools.profile_run --config configs/resnet50/<stage>.toml --steps 3 --warmup-s 10`. |
-| Compile stages (4b, final): `InductorError: ImportError: DLL load failed while importing cuda_utils: An Application Control policy has blocked this file` | Smart App Control blocks the launcher DLL Triton builds at run time (`%USERPROFILE%\.cache\hpc-train-opt\triton\…\cuda_utils….pyd`). No code change gets past it; only turning Smart App Control off does (it also blocks BERT's pyarrow). Details and the warning about turning it back on: [GUIDE_bert.md §8](GUIDE_bert.md#8-troubleshooting). Status 2026-10-25: it is On, so stages 4b, 4c and final fail. |
+| Compile stages (4b, 4c, final): `InductorError: ImportError: DLL load failed while importing cuda_utils: An Application Control policy has blocked this file` | Smart App Control blocks the launcher DLL Triton builds at run time (`%USERPROFILE%\.cache\hpc-train-opt\triton\…\cuda_utils….pyd`), so every `torch.compile` stage fails, suites included. Check in Event Viewer → Applications and Services Logs → Microsoft → Windows → CodeIntegrity → Operational (event 3077). No code change gets past it (Triton must build a fresh DLL); **only turning Smart App Control off does** (Windows Security → App & browser control → Smart App Control settings). Read the dialog first: on many Windows 11 builds it can't be turned back on without resetting Windows. This is your call. Status 2026-10-25: it is On, so stages 4b, 4c and final fail. |
 | ncu prints `ERR_NVGPUCTRPERM` | GPU performance counters not enabled for all users: [§1](#1-once-per-machine). |
 | `WARNING: no report for '<stem>'` | The stem matched nothing. Pick one from the list ncu printed. From stage 3a on (autotuning), use a shorter stem. |
 | Compile stages: long CPU-only stretches or a huge first step in the capture | Cold Inductor cache. Run the stage's suite first, or pass `-WarmupS 120` (nsys) / `-WarmupS 60` (ncu). |

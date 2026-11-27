@@ -1,6 +1,0 @@
-# Stage 3a (Number precision -- remove the per-step wait): no per-step loss.item() host<->device sync.
-# First compute stage: runs on the cached-token pipeline (stage 2a).
-inherits = "stage2a_pretokenized.toml"
-
-[compute]
-sync_every_step = false

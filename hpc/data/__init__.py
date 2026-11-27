@@ -21,8 +21,7 @@ class Replay:
 
 
 def make_source(cfg: dict, split: str = "train", **kw):
-    if cfg["run"]["model"] == "resnet50":
-        from hpc.data.vision import make_source as f
-    else:
-        from hpc.data.text import make_source as f
+    if cfg["run"]["model"] != "resnet50":
+        raise ValueError(f"unknown model {cfg['run']['model']!r}")
+    from hpc.data.vision import make_source as f
     return f(cfg, split, **kw)

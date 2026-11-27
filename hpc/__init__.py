@@ -18,6 +18,5 @@ os.environ.setdefault("TORCHINDUCTOR_CACHE_DIR", str(_CACHE / "inductor"))
 os.environ.setdefault("TRITON_CACHE_DIR", str(_CACHE / "triton"))
 # Datasets and model weights live in the git-ignored data/ dir (tools/prepare_data.py fills it).
 os.environ.setdefault("HF_HOME", str(DATA / "hf"))
-# Runs use the cached weights/datasets only: no network calls mid-experiment.
+# Runs use the cached weights only: no network calls mid-experiment.
 os.environ.setdefault("HF_HUB_OFFLINE", "1")
-os.environ.setdefault("HF_DATASETS_OFFLINE", "1")

@@ -29,7 +29,6 @@ from hpc.machine import known_machines, machine_id, raw_dir, summary_dir
 
 DEFAULT_COLS = ["samples_per_s", "step_ms_p50", "data_wait_frac", "gpu_span_frac", "achieved_tflops",
                 "sm_clock_median", "power_mean_w", "power_limit_mean_w", "temp_max", "cpu_pct_mean"]
-TEXT_COLS = ["useful_tokens_per_s", "padded_token_frac"]  # added when the rows have them (BERT)
 
 
 def short_name(config_file: str) -> str:
@@ -104,7 +103,6 @@ def main() -> None:
         cols = args.cols
     else:
         cols = [c for c in DEFAULT_COLS if c in df]
-        cols += [c for c in TEXT_COLS if c in df and df[c].notna().any()]
         if not cols:  # not a suite CSV (machine_*, max_batch, converge ...): show it whole if narrow
             if len(df.columns) > 14:
                 sys.exit("not a suite CSV and too wide to print; pick columns with --cols (see --list-cols)")

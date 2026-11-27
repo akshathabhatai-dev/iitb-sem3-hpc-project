@@ -2,7 +2,7 @@
 
     uv run python -m analysis.stage_figures resnet50/stage3a_nosync
     uv run python -m analysis.stage_figures resnet50/stage3b_tf32 --stability-last 5
-    uv run python -m analysis.stage_figures bert/stage2a_pretokenized --machine rtx3000-ada-laptop_ultra9-185h
+    uv run python -m analysis.stage_figures resnet50/stage2a_uint8_gpu --machine rtx3000-ada-laptop_ultra9-185h
 
 The ladder is the given stage plus every stage it inherits from (hpc.config.ancestors), in ladder order, keeping
 those measured in the suite (default `stages`). `previous` is the nearest measured ancestor (the pairing of
@@ -79,18 +79,9 @@ DESCRIPTIONS = {
     "resnet50/stage4a_channels_last": "channels_last",
     "resnet50/stage4b_compile": "torch.compile",
     "resnet50/stage4c_fused_opt": "fused optimizer",
-    "bert/stage2a_pretokenized": "pretokenized",
-    "bert/stage3a_nosync": "no sync",
-    "bert/stage3b_tf32": "TF32",
-    "bert/stage3c_bf16": "BF16",
-    "bert/stage4a_sdpa": "SDPA",
-    "bert/stage4b_compile": "torch.compile",
-    "bert/stage4c_fused_opt": "fused optimizer",
-    "bert/stage5a_dynamic_pad": "dynamic padding",
-    "bert/stage5b_buckets": "length buckets",
 }
-UNIT = {"resnet50": ("Images", "image"), "bert": ("Sentences", "sentence")}
-MODEL_TITLE = {"resnet50": "ResNet-50 on Food-101", "bert": "BERT-base on SST-2"}
+UNIT = {"resnet50": ("Images", "image")}
+MODEL_TITLE = {"resnet50": "ResNet-50 on Food-101"}
 # NVTX ranges that cuDNN / cuBLAS emit (nsys --trace cudnn,cublas); first match wins
 LIBRARIES = [("cuDNN\nconvolutions", r"^cuDNN:cudnn(BackendExecute|Convolution)"),
              ("cuDNN\nBatchNorm", r"^cuDNN:cudnnBatchNormalization"),
@@ -913,8 +904,8 @@ def fig_batch_scaling(L: Ladder, out: Path) -> str:
             + ", ".join(f"batch {b}: {ms:.1f} ms, {t:.0f}/s" for b, ms, t in zip(g.index, g.to_numpy(), thr)) + ".")
 
 
-# Training-split sizes: Food-101 train 75,750 images; GLUE SST-2 train 67,349 sentences
-TRAIN_SET = {"resnet50": 75_750, "bert": 67_349}
+# Training-split size: Food-101 train 75,750 images
+TRAIN_SET = {"resnet50": 75_750}
 
 
 def tick(stage: str) -> str:
