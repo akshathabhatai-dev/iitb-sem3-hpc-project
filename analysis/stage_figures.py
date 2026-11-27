@@ -54,7 +54,7 @@ import pandas as pd
 from analysis import plots
 from analysis.plots import AXIS, GRID, INK, INK2, MUTED, SLOTS, SURFACE, plt
 from analysis.tables import compute, config_name
-from hpc import RESULTS, ROOT
+from hpc import RESULTS
 from hpc.config import ancestors
 from hpc.machine import machine_dir, machine_id, profiles_dir, raw_dir
 
@@ -123,16 +123,17 @@ def fmt_delta(d: float) -> str:
 
 
 def stage_from_arg(arg: str) -> str:
-    """Stage name (resnet50/stage1a_workers) from a CLI argument: a name, or a config path relative or absolute,
-    with / or Windows backslash separators. Exits unless configs/<name>.toml exists."""
-    path = arg.strip().replace("\\", "/")
-    head, sep, tail = path.rpartition("configs/")
-    if sep and (not head or head.endswith("/")):  # the configs/ folder, not a name ending in it
-        path = tail
-    stage = path.removesuffix(".toml").strip("/")
-    if not (ROOT / "configs" / f"{stage}.toml").is_file():
-        raise SystemExit(f"{arg}: no config configs/{stage}.toml (expected e.g. resnet50/stage1a_workers)")
-    return stage
+    """The suite's config name (as analysis.tables.config_name writes it) from a CLI argument: the name itself
+    (resnet50/stage1a_workers), or a config path, relative or absolute, with / or Windows backslash separators.
+    Inline compositions are normalised part by part ("a.toml + b.toml[compute]" -> "a + b[compute]"). No file
+    check: a measured config may since have been renamed or removed; Ladder checks the name against the suite."""
+    def part(p: str) -> str:
+        p = p.strip().replace("\\", "/").rstrip("/")
+        head, sep, tail = p.rpartition("configs/")
+        if sep and (not head or head.endswith("/")):  # the configs/ folder, not a name ending in it
+            p = tail
+        return re.sub(r"\.toml(?=\[|$)", "", p, flags=re.IGNORECASE)
+    return " + ".join(part(p) for p in arg.split("+"))
 
 
 class Ladder:
@@ -140,13 +141,13 @@ class Ladder:
 
     def __init__(self, stage: str, suite: str, stability_last: int):
         self.stage, self.suite, self.model = stage, suite, stage.split("/", 1)[0]
-        if self.model not in MODEL_TITLE:
-            raise SystemExit(f"{stage}: model {self.model!r} has no figure settings; supported: "
-                             f"{', '.join(MODEL_TITLE)}")
         self.summary = compute(suite)
         if stage not in self.summary.index:
             raise SystemExit(f"{stage} is not measured in suite {suite} on machine {machine_id()} "
                              f"(results/raw/{machine_id()}/{suite}.csv).")
+        if any(self.model not in d for d in MODEL_SETTINGS):
+            raise SystemExit(f"{stage}: model {self.model!r} has no figure settings (UNIT, MODEL_TITLE, TRAIN_SET, "
+                             f"EXPECTED_DEMAND); supported: {', '.join(MODEL_TITLE)}")
         runs = pd.read_csv(raw_dir() / f"{suite}.csv", low_memory=False)
         runs["config"] = runs["config_file"].map(config_name)
         chain = [*reversed(ancestors(stage)), stage]
@@ -920,6 +921,7 @@ def fig_batch_scaling(L: Ladder, out: Path) -> str:
 
 # Training-split size: Food-101 train 75,750 images
 TRAIN_SET = {"resnet50": 75_750}
+MODEL_SETTINGS = (UNIT, MODEL_TITLE, TRAIN_SET, EXPECTED_DEMAND)  # every model needs all four
 
 
 def tick(stage: str) -> str:
