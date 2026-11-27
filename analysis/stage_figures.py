@@ -46,6 +46,7 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -1095,6 +1096,8 @@ def main() -> None:
         os.environ["HPC_MACHINE"] = args.machine
         machine_id.cache_clear()
     stage = args.stage.removeprefix("configs/").removesuffix(".toml")
+    if stage.split("/")[0] not in MODEL_TITLE:
+        sys.exit(f"{stage}: only {', '.join(m + '/...' for m in MODEL_TITLE)} stages are supported")
     L = Ladder(stage, args.suite, args.stability_last)
     L.price_per_hour = args.price_per_hour
     out = args.out or RESULTS / "figures" / machine_id() / f"stages_{stage.replace('/', '_')}"
