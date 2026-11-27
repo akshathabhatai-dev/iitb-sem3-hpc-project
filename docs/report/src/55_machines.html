@@ -1,0 +1,88 @@
+
+<h2 id="sec-machines">Second machine: RTX 4060 Laptop vs RTX 3000 Ada Laptop</h2>
+<p>Every stage in [[sec-base]] to [[sec-s4c]] was also timed on a second laptop. That laptop has an NVIDIA RTX 3000 Ada Generation Laptop GPU and the same CPU model. It ran the same code, configuration files, data and protocol: five fresh-process runs per stage after a thermal plateau, the pre-flight gate and the 2&times;CV noise rule (machine id <code>rtx3000-ada-laptop_ultra9-185h</code>). Results are stored per machine (<code>results/&lt;kind&gt;/&lt;machine&gt;/</code>). Each machine skips only its own runs and computes each <em>step &times;</em> only against its own parent stage. The comparison below therefore puts two complete, separately valid ladders side by side. It never divides one machine's stage by the other machine's parent stage.</p>
+
+<h3 id="sec-mach-hw">The two machines</h3>
+<table id="tab-mach-hw">
+<caption>The two machines. Software, configuration and dataset are identical; the hardware columns differ</caption>
+<tr><th>Item</th><th>Machine A (main report)</th><th>Machine B (this section)</th></tr>
+<tr><td>GPU</td><td>GeForce RTX 4060 Laptop (AD107, 24 SMs, 96 4th-gen Tensor Cores)</td><td>RTX 3000 Ada Generation Laptop (AD104, 36 SMs, 144 4th-gen Tensor Cores)</td></tr>
+<tr><td>GPU memory</td><td>8 GB GDDR6, 128-bit</td><td>8 GB GDDR6, 128-bit</td></tr>
+<tr><td>GPU power limit</td><td>fixed 50 W for every run</td><td>dynamic, 35&ndash;50 W (38.5 W mean in the baseline, ~49.6 W from 1b on)</td></tr>
+<tr><td>CPU</td><td>Intel Core Ultra 9 185H</td><td>Intel Core Ultra 9 185H (different chassis and cooling)</td></tr>
+<tr><td>Driver</td><td>581.3</td><td>596</td></tr>
+<tr><td>Software</td><td colspan="2">PyTorch 2.14.1 + CUDA 13.0, cuDNN 9.24, Triton 3.8, Python 3.12 (same <code>uv.lock</code>)</td></tr>
+<tr><td>Measured FP32 / TF32 / BF16 peak</td><td>5.88 / 11.5 / 23.9 TFLOPS</td><td>8.95 / 22.3 / 43.5 TFLOPS</td></tr>
+<tr><td>Measured DRAM bandwidth</td><td>234 GB/s</td><td>227 GB/s</td></tr>
+<tr><td>PCIe H2D pinned / pageable</td><td>12.6 / 10.5 GB/s</td><td>12.3 / 10.5 GB/s</td></tr>
+<tr><td>FP32 GPU-only ceiling (replay)</td><td>117.1 img/s</td><td>118.3 img/s</td></tr>
+<tr><td>Loader supply, 0 / 8 workers (JPEG, float)</td><td>229 / 1,222 img/s</td><td>294 / 1,546 img/s</td></tr>
+<tr><td>Hottest stage, max GPU temperature</td><td>76 &deg;C</td><td>70 &deg;C</td></tr>
+</table>
+<p>On paper, machine B has 1.5&times; the SMs and Tensor Cores, and its microbenchmark peaks are 1.5&ndash;1.9&times; higher. Its memory system (bus width, DRAM bandwidth) and PCIe link are the same as machine A's. Both GPUs are capped at about 50&nbsp;W. As the rest of this section shows, that shared power limit matters more than the SM count.</p>
+<figure id="fig-mach-roof">
+<div class="pair"><img src="figures/nf0_roofline_rtx4060.png" class="noborder"><img src="../../results/figures/rtx3000-ada-laptop_ultra9-185h/machine_roofline.png" class="noborder"></div>
+<figcaption>Measured rooflines. Left: RTX 4060 Laptop. Right: RTX 3000 Ada Laptop (<code>tools.mb_roofline</code>). The DRAM slopes are almost identical (234 vs 227 GB/s), but machine B's compute roofs are 1.5&ndash;1.9&times; higher. Its ridge points therefore move right (BF16: 102 &rarr; 191 FLOP/byte), so more of ResNet-50's kernels count as memory-bound on machine B.</figcaption>
+</figure>
+
+<h3 id="sec-mach-res">Results side by side</h3>
+<table id="tab-mach-res">
+<caption>The ladder on both machines (suite <code>stages</code>, medians of 5 runs; step &times; is against the same machine's parent stage; "noise" = step below 2&times; the larger CV)</caption>
+<tr><th>Stage</th><th class="n">A img/s</th><th class="n">A CV</th><th class="n">A step &times;</th><th class="n">B img/s</th><th class="n">B CV</th><th class="n">B step &times;</th><th class="n">B / A</th></tr>
+<tr><td>Baseline</td><td class="n">63.8</td><td class="n">3.3 %</td><td class="n">&ndash;</td><td class="n">79.7</td><td class="n">2.9 %</td><td class="n">&ndash;</td><td class="n">1.25</td></tr>
+<tr><td>1a workers</td><td class="n">99.1</td><td class="n">7.2 %</td><td class="n">1.55</td><td class="n">113.3</td><td class="n">1.0 %</td><td class="n">1.42</td><td class="n">1.14</td></tr>
+<tr><td>1b prefetch</td><td class="n">117.0</td><td class="n">0.7 %</td><td class="n">1.18</td><td class="n">117.9</td><td class="n">0.1 %</td><td class="n">1.04</td><td class="n">1.01</td></tr>
+<tr><td>2a uint8 GPU</td><td class="n">117.8</td><td class="n">0.2 %</td><td class="n">1.01 noise</td><td class="n">117.6</td><td class="n">0.3 %</td><td class="n">1.00 noise</td><td class="n">1.00</td></tr>
+<tr><td>2b shards</td><td class="n">117.8</td><td class="n">0.1 %</td><td class="n">1.00 noise</td><td class="n">117.5</td><td class="n">0.1 %</td><td class="n">1.00 noise</td><td class="n">1.00</td></tr>
+<tr><td>3a no sync + autotune</td><td class="n">129.7</td><td class="n">0.5 %</td><td class="n">1.10</td><td class="n">142.1</td><td class="n">3.7 %</td><td class="n">1.21</td><td class="n">1.10</td></tr>
+<tr><td>3b TF32</td><td class="n">157.0</td><td class="n">0.4 %</td><td class="n">1.21</td><td class="n">179.0</td><td class="n">2.2 %</td><td class="n">1.26</td><td class="n">1.14</td></tr>
+<tr><td>3c BF16</td><td class="n">274.9</td><td class="n">0.2 %</td><td class="n">1.75</td><td class="n">338.9</td><td class="n">0.6 %</td><td class="n">1.89</td><td class="n">1.23</td></tr>
+<tr><td>4a channels_last</td><td class="n">328.4</td><td class="n">0.9 %</td><td class="n">1.19</td><td class="n">413.4</td><td class="n">0.3 %</td><td class="n">1.22</td><td class="n">1.26</td></tr>
+<tr><td>4b torch.compile</td><td class="n">352.4</td><td class="n">1.0 %</td><td class="n">1.07</td><td class="n">428.2</td><td class="n">0.9 %</td><td class="n">1.04</td><td class="n">1.22</td></tr>
+<tr class="hl"><td>4c fused SGD</td><td class="n">358.0</td><td class="n">0.2 %</td><td class="n">1.02</td><td class="n">434.6</td><td class="n">0.1 %</td><td class="n">1.01 noise</td><td class="n">1.21</td></tr>
+<tr><td><b>Total vs baseline</b></td><td class="n" colspan="3"><b>5.61&times;</b></td><td class="n" colspan="3"><b>5.45&times;</b></td><td class="n"></td></tr>
+</table>
+<figure id="fig-mach-tput">
+<img src="figures/nf7_machines_throughput.png" class="noborder">
+<figcaption>Throughput of every stage on both machines (top) and the ratio machine B / machine A (bottom). The ratio follows a U shape. Machine B leads by 25&nbsp;% in the input-bound baseline. The two machines tie exactly (1.00&ndash;1.01) through the FP32 GPU-bound stages 1b&ndash;2b. Machine B pulls ahead again, by 21&ndash;26&nbsp;%, once the Tensor Cores carry the work (3c&ndash;4c).</figcaption>
+</figure>
+<figure id="fig-mach-step">
+<img src="figures/nf8_machines_step_x.png" class="noborder">
+<figcaption>What each single change bought on each machine. Every optimisation helps on both machines, and the ranking is the same: BF16 first, then workers, channels_last and TF32. The sizes differ in a pattern. The data stages buy less on machine B because its baseline was less input-bound. The sync/autotuning and precision stages buy more on machine B because it has more Tensor Cores to switch on.</figcaption>
+</figure>
+<figure id="fig-mach-tel">
+<img src="figures/nf9_machines_telemetry.png" class="noborder">
+<figcaption>NVML telemetry during the timed windows (stage means of 5 runs). Machine A holds a fixed 50 W limit and its memory clock is fixed per precision. Machine B's firmware moves the GPU power limit (38.5 W in the CPU-heavy baseline) and the memory clock (5,471 MHz through the FP32 stages, 7,801 MHz at 3b&ndash;4a, 7,001 MHz with <code>torch.compile</code>). Its SM clock falls to ~1,480&ndash;1,560 MHz when all 36 SMs run Tensor Core work.</figcaption>
+</figure>
+
+<h3 id="sec-mach-why">Why the results differ</h3>
+<p><b>1. Baseline: the CPU side, not the GPU, made machine B 25&nbsp;% faster.</b> The baseline decodes JPEGs on the training thread, so its speed is set by the CPU (46&nbsp;% data wait on A, 27&nbsp;% on B). Both laptops have the same CPU model, but machine B's loader alone delivers 294 img/s against 229 (+28&nbsp;%) and needs 107 instead of 160 core-ms per trained image. Identical silicon performs differently in a different chassis: sustained CPU power limits and cooling decide the clocks the P-cores hold under a long decode load. Machine B gets there even though its GPU power limit was <em>lowered</em> to 38.5&nbsp;W during the baseline. Its firmware shares one platform power budget between CPU and GPU (a Dynamic-Boost-style policy), and it shifts power to the CPU while the GPU sits idle. Because machine B starts from a faster baseline, its data stages have less to remove. 1a buys 1.42&times; instead of 1.55&times;, and 1b buys 1.04&times; instead of 1.18&times;, because 1a's pageable copy is 16&nbsp;ms per step on B against 97&nbsp;ms on A, where eight workers fight the copy for a busier CPU. The end-to-end factor is therefore smaller on B (5.45&times; vs 5.61&times;) even though B is faster at every stage.</p>
+<p><b>2. FP32 stages 1b&ndash;2b: a 1.5&times; larger GPU ties exactly, because both GPUs are limited by power and memory, not SMs.</b> Both machines reach the same ~118 img/s ceiling (replay 117.1 vs 118.3 img/s), at the same 2.86 achieved TFLOPS and almost the same energy per image (0.425 J on A, 0.410 J on B). Two facts explain why. First, both are Ada-generation GPUs on the same process at the same ~50&nbsp;W, so FP32 CUDA-core work per joule is about equal: once the power limit binds, extra SMs only lower the clock. Second, during the FP32 stages machine B ran its memory at 5,471 MHz instead of 7,001 MHz, about 22&nbsp;% less DRAM bandwidth. About 35&nbsp;% of the FP32 step is memory-bound BatchNorm and element-wise passes ([[sec-base-ncu]]). The phase times show both effects: B's backward pass (convolution-heavy) is 4&nbsp;% faster (364 vs 378&nbsp;ms), and its forward pass (a larger share of BN and element-wise work) is 7&nbsp;% slower (169 vs 157&nbsp;ms). The two cancel out.</p>
+<p><b>3. From 3a on, machine B's extra Tensor Cores pay off: 1.10&times; &rarr; 1.26&times; ahead.</b> cuDNN autotuning (3a) has more SMs to fill with split-K and wider tiles, and B's memory clock rose to 6,695 MHz, so 3a bought 1.21&times; on B against 1.10&times; on A. TF32 and BF16 move the convolutions onto the Tensor Cores, where B has 144 units against 96. Running many units at a lower clock is the energy-efficient way to spend a fixed power budget: dynamic power grows with frequency &times; voltage&sup2;. B delivered 1.89&times; for BF16 while its SM clock <em>fell</em> to ~1,550 MHz (A: 1.75&times; at 1,740 MHz). Its memory clock also rose to 7,801 MHz, close to A's 8,001 MHz, so the memory-bound half no longer held B back. With layout transposes gone (4a), B leads by 26&nbsp;%.</p>
+<p><b>4. Fusion stages: smaller gains on B, because B's remaining step is more memory-bound.</b> <code>torch.compile</code> bought 1.04&times; on B against 1.07&times; on A. With the compiled graph, B's firmware dropped its memory clock again (7,801 &rarr; 7,001 MHz) and raised the SM clock (1,560 &rarr; 1,770 MHz). The fused Triton BatchNorm kernels are memory-bound and ran with less bandwidth, so part of the fusion gain went back. The fused SGD kernel (4c) removes the same ~4&nbsp;ms per step on both machines (B profile: optimizer 6.6 &rarr; 2.4&nbsp;ms). On B's shorter 144&nbsp;ms step that is 1.5&nbsp;%, below twice the 4b run-to-run CV (0.9&nbsp;%), so it counts as noise there. On A it was a measurable 1.6&nbsp;%.</p>
+<p><b>5. Stability and efficiency.</b> B is cooler (65&ndash;70 &deg;C vs 73&ndash;76 &deg;C), yet it shows the two highest CVs among the GPU-bound stages (3a 3.7&nbsp;%, 3b 2.2&nbsp;%). In 3b, 30&nbsp;% of its timed samples carried a thermal slowdown flag and its power limit dipped to 43&nbsp;W: the laptop's platform controller, not the GPU's temperature, throttled those runs. A's fixed 50&nbsp;W limit gave tighter repeats (all GPU-bound stages &le; 1&nbsp;%). As a share of peak, B achieves 24&nbsp;% of its BF16 peak at 4c against 36&nbsp;% on A. That does not mean B's kernels are worse. B's 43.5 TFLOPS peak comes from a short microbenchmark burst that 36 SMs cannot sustain under a 50&nbsp;W training load. B's absolute numbers are better: 10.6 vs 8.7 achieved TFLOPS, and 0.114 vs 0.139 J per image (18&nbsp;% less energy at the same power).</p>
+
+<table id="tab-mach-cost">
+<caption>Final configuration (4c) on both machines</caption>
+<tr><th>Metric</th><th class="n">Machine A (RTX 4060)</th><th class="n">Machine B (RTX 3000 Ada)</th><th class="n">B vs A</th></tr>
+<tr><td>Throughput</td><td class="n">358.0 img/s</td><td class="n">434.6 img/s</td><td class="n">1.21&times;</td></tr>
+<tr><td>Step time p50</td><td class="n">175 ms</td><td class="n">144 ms</td><td class="n">&minus;18 %</td></tr>
+<tr><td>Speedup over own baseline</td><td class="n">5.61&times;</td><td class="n">5.45&times;</td><td class="n">&ndash;</td></tr>
+<tr><td>Achieved TFLOPS (% of own BF16 peak)</td><td class="n">8.69 (36 %)</td><td class="n">10.55 (24 %)</td><td class="n">1.21&times;</td></tr>
+<tr><td>GPU power (mean)</td><td class="n">49.7 W</td><td class="n">49.7 W</td><td class="n">same</td></tr>
+<tr><td>GPU energy per image</td><td class="n">0.139 J</td><td class="n">0.114 J</td><td class="n">&minus;18 %</td></tr>
+<tr><td>SM / memory clock</td><td class="n">1,770 / 8,001 MHz</td><td class="n">1,839 / 7,001 MHz</td><td class="n">&ndash;</td></tr>
+<tr><td>VRAM reserved</td><td class="n">3.9 GB</td><td class="n">3.9 GB</td><td class="n">same</td></tr>
+<tr><td>CPU per image</td><td class="n">1.7 core-ms</td><td class="n">2.0 core-ms</td><td class="n">&ndash;</td></tr>
+<tr><td>Loader margin (8 workers, shards)</td><td class="n">12.9&times;</td><td class="n">11.1&times;</td><td class="n">both ample</td></tr>
+</table>
+
+<div class="card take"><b class="k">Note: takeaway from the two-machine comparison</b>
+<ul style="margin:2px 0 0">
+<li><b>The ladder transfers; the sizes of the steps do not.</b> Every optimisation helped on both laptops, in the same order of importance, and both reach a 5.5&times; total. A ladder built from one machine's profiles is a sound recipe for another machine of the same architecture.</li>
+<li><b>At the same power limit, a bigger GPU only helps once the work moves to Tensor Cores.</b> With 1.5&times; the SMs, machine B was exactly as fast as machine A on FP32 (both ~118 img/s at ~50 W), and 21&ndash;26&nbsp;% faster only after TF32/BF16 and channels_last. On a power-capped laptop, a GPU's SM count is no forecast of training speed. Precision, layout and memory clocks under the firmware's power policy decide it.</li>
+<li><b>The platform matters as much as the GPU.</b> The same CPU model decoded 28&nbsp;% faster in machine B's chassis, and machine B's firmware moves the GPU power limit (35&ndash;50 W) and memory clock with the load. That made B's naive baseline 25&nbsp;% faster and its data stages look smaller. Speedup factors are only comparable within one machine, which is why results are stored and compared per machine.</li>
+<li><b>Fixed power limits make better measurements.</b> Machine A's fixed 50 W limit gave run-to-run CVs &le; 1&nbsp;% in every GPU-bound stage. Machine B's dynamic limit produced the two noisiest GPU-bound stages (3.7&nbsp;% and 2.2&nbsp;%) and pushed 4c's small gain below the noise threshold.</li>
+</ul>
+</div>
+<p class="small muted">Coverage on machine B: timing for all 11 stages (55 valid runs), machine microbenchmarks, loader supply, nsys captures for every stage except 2b and ncu for the baseline, 1b and 3a. No 5-epoch convergence run was made on machine B, so its accuracy is not compared. Accuracy depends on the configuration and seed, not on the GPU model, and [[sec-e2e-acc]] reports it from machine A.</p>

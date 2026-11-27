@@ -1,8 +1,8 @@
 # Suite stages
 
 - machine: `rtx4060-laptop_ultra9-185h`
-- written: 2026-11-19 10:45
-- command: `uv run python -m analysis.tables `
+- written: 2026-11-21 14:33
+- command: `uv run python -m analysis.tables --machine rtx4060-laptop_ultra9-185h`
 
 | config | runs | samples/s | step p50 ms | step p95 ms | data-wait | GPU span | TFLOPS | % peak | CPU ms/sample | VRAM MiB | SM MHz | max C | throttled | previous | step x | vs baseline | run_cv |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -15,3 +15,5 @@
 | resnet50/stage3b_tf32 | 5 | 157.0 | 408 | 418 | 0% | 100% | 3.81 | 33 | 2.0 | 6638 | 1740 | 74 | 100% | stage3a_nosync | 1.21x | 2.46x | 0.4% |
 | resnet50/stage3c_bf16 | 5 | 274.9 | 236 | 240 | 0% | 100% | 6.68 | 28 | 1.8 | 3534 | 1740 | 74 | 100% | stage3b_tf32 | 1.75x | 4.31x | 0.2% |
 | resnet50/stage4a_channels_last | 5 | 328.4 | 194 | 205 | 0% | 100% | 7.98 | 33 | 2.2 | 3550 | 1740 | 73 | 100% | stage3c_bf16 | 1.19x | 5.15x | 0.9% |
+| resnet50/stage4b_compile | 5 | 352.4 | 179 | 190 | 0% | 100% | 8.56 | 36 | 1.9 | 3940 | 1770 | 73 | 100% | stage4a_channels_last | 1.07x | 5.52x | 1.0% |
+| resnet50/stage4c_fused_opt | 5 | 358.0 | 175 | 191 | 0% | 100% | 8.69 | 36 | 1.7 | 3926 | 1770 | 73 | 100% | stage4b_compile | 1.02x | 5.61x | 0.2% |

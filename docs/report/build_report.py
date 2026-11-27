@@ -5,7 +5,7 @@ contents, list of figures and list of tables, prints the page with headless Micr
 the PDF back with pdftotext to put page numbers into the contents and lists and prints it again.
 
 Run from the repo root:  uv run python docs/report/build_report.py
-Output: docs/report/HPC_Final_Report_ResNet50.pdf (and report.html next to it).
+Output: docs/report/HPC_Final_Report_ResNet50_v2.pdf (version 1, single machine: HPC_Final_Report_ResNet50.pdf) (and report.html next to it).
 """
 import html
 import re
@@ -16,7 +16,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 SRC = HERE / "src"  # part files, concatenated in name order
 OUT_HTML = HERE / "report.html"
-OUT_PDF = HERE / "HPC_Final_Report_ResNet50.pdf"
+OUT_PDF = HERE / "HPC_Final_Report_ResNet50_v2.pdf"
 EDGE = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
 BODY_MARK = "ZQXBODYSTARTZQX"
 
@@ -151,13 +151,16 @@ def find_pages(toc, figs, tabs):
 def main():
     src = "".join(p.read_text(encoding="utf-8") for p in sorted(SRC.glob("*.html")))
     src, toc, figs, tabs = number(src)
-    render(lists(src, toc, figs, tabs, {}))
-    pages, n = find_pages(toc, figs, tabs)
-    render(lists(src, toc, figs, tabs, pages))
-    pages2, n2 = find_pages(toc, figs, tabs)
-    if pages2 != pages:  # page numbers shifted the layout; one more pass
-        render(lists(src, toc, figs, tabs, pages2))
-    print(f"{OUT_PDF} ({n2} pages, {len(figs)} figures, {len(tabs)} tables)")
+    pages = {}
+    for _ in range(6):  # repeat until the printed page numbers match the PDF they are printed in
+        render(lists(src, toc, figs, tabs, pages))
+        found, n = find_pages(toc, figs, tabs)
+        if found == pages:
+            break
+        pages = found
+    else:
+        print("WARNING: page numbers did not settle", file=sys.stderr)
+    print(f"{OUT_PDF} ({n} pages, {len(figs)} figures, {len(tabs)} tables)")
 
 
 if __name__ == "__main__":

@@ -23,7 +23,7 @@
 </ul>
 
 <h3 id="sec-org">Organisation of the report</h3>
-<p>[[sec-bg]] introduces the concepts the stages rely on. [[sec-setup]] describes the hardware, software, workload and measurement protocol. [[sec-roadmap]] maps every stage to the part of the training step it optimises. [[sec-base]] to [[sec-s4c]] cover the stages one by one: what changed, the timing result, a detailed reading of the profiler screenshots against the previous stage, a takeaway and the next step. [[sec-e2e]] analyses the ladder end to end, [[sec-disc]] discusses and concludes, and [[sec-limits]] lists limitations and future work. The appendices give the commands to reproduce every number, the complete per-stage metrics, the Nsight Compute kernel tables, an index of all profile captures and a glossary.</p>
+<p>[[sec-bg]] introduces the concepts the stages rely on. [[sec-setup]] describes the hardware, software, workload and measurement protocol. [[sec-roadmap]] maps every stage to the part of the training step it optimises. [[sec-base]] to [[sec-s4c]] cover the stages one by one: what changed, the timing result, a detailed reading of the profiler screenshots against the previous stage, a takeaway and the next step. [[sec-e2e]] analyses the ladder end to end, [[sec-machines]] (new in version 2) repeats it on a second laptop and explains the differences, [[sec-challenges]] collects the measurement challenges met along the way and how each was resolved, [[sec-disc]] discusses and concludes, and [[sec-limits]] lists limitations and future work. The appendices give the commands to reproduce every number, the complete per-stage metrics, the Nsight Compute kernel tables, an index of all profile captures and a glossary.</p>
 
 <h2 id="sec-bg">Background and related work</h2>
 <h3 id="sec-bg-step">Anatomy of a training step</h3>
@@ -58,7 +58,7 @@
 <h2 id="sec-setup">Experimental setup</h2>
 <h3 id="sec-hw">Hardware and software</h3>
 <table id="tab-env">
-<caption>Hardware and software environment (all results in this report come from this one machine)</caption>
+<caption>Hardware and software environment of machine A (all results outside the two-machine section come from this machine; machine B is described in that section)</caption>
 <tr><th>Component</th><th>Value</th></tr>
 <tr><td>GPU</td><td>NVIDIA GeForce RTX 4060 Laptop GPU (Ada Lovelace, 24 SMs, 8 GB GDDR6), board power limit 50 W (power mode "Best performance", on AC)</td></tr>
 <tr><td>CPU</td><td>Intel Core Ultra 9 185H (6 P-cores, 8 E-cores, 2 LP E-cores, 22 threads)</td></tr>
@@ -92,6 +92,7 @@
   <li><b>Repeats.</b> 5 runs per stage, one stage at a time (<code>hpc.bench --suite stages --only &lt;stage&gt;</code>), with a GPU cooldown gate between runs. The stage's speed is the median over runs. One experiment at a time: nothing else runs on the laptop.</li>
   <li><b>Speedup and noise rule.</b> <code>step x</code> = median throughput of the stage &divide; median of the stage it inherits. A step smaller than twice the larger run-to-run coefficient of variation (CV) is reported as "within noise".</li>
   <li><b>Profiling is separate from timing.</b> Profiled runs (nsys over 20 steps, warm cache; ncu on selected kernels with clocks locked at 1.62&nbsp;GHz) are used only for shares, counts and per-step GPU time, never quoted as speeds.</li>
+  <li><b>File-cache state.</b> Timing runs use a warm Windows file cache: the suite reads every dataset file once before timing. Cold-cache runs empty the standby list with RAMMap before every repeat and are kept in separate suites ([[sec-s2b-cold]]).</li>
   <li><b>Convergence.</b> One 5-epoch run per stage (seed 0) records per-epoch subset accuracy, full-test accuracy at the end and wall-clock training time.</li>
 </ol>
 

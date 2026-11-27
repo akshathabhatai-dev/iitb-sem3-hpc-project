@@ -220,3 +220,72 @@ ax.text(0.15, 0.06, f"DRAM {bw:.0f} GB/s", rotation=33, fontsize=8, color="#444"
 ax.set_title("Measured roofline: RTX 4060 Laptop GPU at its 50 W limit")
 ax.legend(fontsize=8, loc="lower right", frameon=False)
 save(fig, "nf0_roofline_rtx4060.png")
+
+
+# 7-9. Two machines (report v2) ---------------------------------------------------------------------
+# Medians from `uv run python -m analysis.tables --machine <id>` (suite `stages`, 5 runs per stage) and
+# per-config means of the NVML telemetry from `tools.query_results --machine <id> --suite stages --summary`.
+# The two machines are never mixed in one speedup: each step x is against the same machine's parent stage.
+ADA = "#7a3fb0"
+G4060 = "#2a78d6"
+IMG_ADA = [79.7, 113.3, 117.9, 117.6, 117.5, 142.1, 179.0, 338.9, 413.4, 428.2, 434.6]
+STEP_ADA = [None, 1.42, 1.04, 1.00, 1.00, 1.21, 1.26, 1.89, 1.22, 1.04, 1.01]
+TEL = {  # stage-mean telemetry per machine: power limit W, SM clock MHz, memory clock MHz
+    "4060": ([50] * 11,
+             [2028, 1725, 1659, 1677, 1674, 1713, 1734, 1740, 1740, 1764, 1770],
+             [7001] * 6 + [8001] * 5),
+    "Ada": ([38.5, 48.4, 49.6, 49.4, 49.8, 49.9, 49.0, 49.6, 49.9, 49.6, 49.9],
+            [1560, 1776, 1803, 1794, 1779, 1626, 1479, 1551, 1560, 1770, 1839],
+            [5471] * 5 + [6695, 7801, 7801, 7801, 7001, 7001]),
+}
+x = list(range(11))
+fig, (ax, ax2) = plt.subplots(2, 1, figsize=(10, 6.2), gridspec_kw={"height_ratios": [2.2, 1]}, sharex=True)
+w = 0.4
+ax.bar([i - w / 2 for i in x], IMG_S, w, color=G4060, label="RTX 4060 Laptop (24 SMs)")
+ax.bar([i + w / 2 for i in x], IMG_ADA, w, color=ADA, label="RTX 3000 Ada Laptop (36 SMs)")
+for i in x:
+    ax.text(i - w / 2, IMG_S[i] + 5, f"{IMG_S[i]:.0f}", ha="center", fontsize=7.2, color=G4060)
+    ax.text(i + w / 2, IMG_ADA[i] + 5, f"{IMG_ADA[i]:.0f}", ha="center", fontsize=7.2, color=ADA)
+ax.axhline(117.5, color="#999", ls="--", lw=1, label="FP32 GPU-only ceiling, ~118 img/s on both")
+ax.set_ylabel("Training throughput (img/s)")
+ax.set_title("Same ladder, two laptops: median throughput per stage (5 runs each)")
+ax.legend(fontsize=8.5, loc="upper left", frameon=False)
+ratio = [a / b for a, b in zip(IMG_ADA, IMG_S)]
+ax2.plot(x, ratio, color="#333", marker="o", lw=1.8)
+ax2.axhline(1, color="#999", lw=1)
+for i, r in enumerate(ratio):
+    ax2.annotate(f"{r:.2f}", (i, r), xytext=(0, 6), textcoords="offset points", ha="center", fontsize=7.5)
+ax2.set_ylim(0.9, 1.35)
+ax2.set_ylabel("Ada / 4060")
+ax2.set_xticks(x, STAGES)
+ax2.set_xlabel("Stage (cumulative)")
+save(fig, "nf7_machines_throughput.png")
+
+fig, ax = plt.subplots(figsize=(10, 3.6))
+sx = x[1:]
+ax.bar([i - w / 2 for i in sx], STEP_X[1:], w, color=G4060, label="RTX 4060 Laptop")
+ax.bar([i + w / 2 for i in sx], STEP_ADA[1:], w, color=ADA, label="RTX 3000 Ada Laptop")
+for i in sx:
+    ax.text(i - w / 2, STEP_X[i] + 0.02, f"{STEP_X[i]:.2f}", ha="center", fontsize=7.2, color=G4060)
+    ax.text(i + w / 2, STEP_ADA[i] + 0.02, f"{STEP_ADA[i]:.2f}", ha="center", fontsize=7.2, color=ADA)
+ax.axhline(1, color="#999", lw=1)
+ax.set_ylim(0.9, 2.05)
+ax.set_xticks(sx, STAGES[1:])
+ax.set_ylabel("step x (vs parent stage)")
+ax.set_title("What each single change bought on each machine")
+ax.legend(fontsize=8.5, loc="upper left", frameon=False)
+save(fig, "nf8_machines_step_x.png")
+
+fig, axs = plt.subplots(1, 3, figsize=(11, 3.3))
+for k, (lab, yl) in enumerate([("GPU power limit (W)", (30, 52)), ("SM clock, median (MHz)", (1400, 2100)),
+                              ("Memory clock, median (MHz)", (5000, 8300))]):
+    a = axs[k]
+    a.plot(x, TEL["4060"][k], color=G4060, marker="o", lw=1.8, label="RTX 4060")
+    a.plot(x, TEL["Ada"][k], color=ADA, marker="s", lw=1.8, label="RTX 3000 Ada")
+    a.set_title(lab, fontsize=10)
+    a.set_ylim(*yl)
+    a.set_xticks(x, STAGES, fontsize=7.5)
+axs[0].legend(fontsize=8, frameon=False, loc="lower right")
+fig.suptitle("NVML telemetry during the timed windows (stage means)", fontsize=11, fontweight="bold")
+fig.tight_layout()
+save(fig, "nf9_machines_telemetry.png")

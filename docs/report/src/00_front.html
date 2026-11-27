@@ -11,7 +11,7 @@
 }
 @page { size: A4; margin: 17mm 16mm 18mm 16mm;
   @bottom-center { content: counter(page); font: 9pt "Segoe UI", sans-serif; color: #777; }
-  @top-right { content: "ResNet-50 training optimisation on an RTX 4060 Laptop GPU"; font: 8pt "Segoe UI", sans-serif; color: #999; } }
+  @top-right { content: "ResNet-50 training optimisation on laptop GPUs (report v2)"; font: 8pt "Segoe UI", sans-serif; color: #999; } }
 @page :first { @bottom-center { content: none; } @top-right { content: none; } }
 html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 body { font-family: Cambria, Georgia, "Times New Roman", serif; font-size: 10.4pt; line-height: 1.42; color: var(--ink); background: #fff; margin: 0; }
@@ -91,7 +91,7 @@ tr.hl td { background: #fff7e0; }
 <section class="title">
   <div class="band">
     <h1>Profiling-Driven Training Optimisation of ResNet-50 on a Power-Capped Laptop GPU</h1>
-    <div class="sub">From 63.8 to 358 images per second (5.61&times;): an eleven-stage ladder of data-pipeline, synchronisation, precision, memory-layout and kernel-fusion optimisations, each measured with repeated timed runs and explained with Nsight Systems and Nsight Compute on an NVIDIA GeForce RTX 4060 Laptop GPU</div>
+    <div class="sub">From 63.8 to 358 images per second (5.61&times;): an eleven-stage ladder of data-pipeline, synchronisation, precision, memory-layout and kernel-fusion optimisations, each measured with repeated timed runs and explained with Nsight Systems and Nsight Compute on an NVIDIA GeForce RTX 4060 Laptop GPU, and repeated on an RTX 3000 Ada Laptop GPU (434.6 img/s, 5.45&times;)</div>
   </div>
   <div class="kpis">
     <div class="kpi"><div class="v">5.61&times;</div><div class="l">throughput over the baseline<br>63.8 &rarr; 358.0 img/s</div></div>
@@ -102,9 +102,10 @@ tr.hl td { background: #fff7e0; }
   <div class="meta">
     <div><b>Authors</b>Akshatha Ashok Bhat, Abhishek Ashok Bhat</div>
     <div><b>Course</b>High-Performance Computing in AI/ML</div>
-    <div><b>Date</b>19 November 2026</div>
+    <div><b>Date</b>21 November 2026 (version 2; version 1: 19 November 2026)</div>
     <div><b>Code repo</b>https://github.com/akshathabhatai-dev/hpc</div>
-    <div><b>Machine</b>RTX 4060 Laptop GPU (8 GB, 50 W) + Intel Core Ultra 9 185H, machine id <code>rtx4060-laptop_ultra9-185h</code></div>
+    <div><b>Machine A</b>RTX 4060 Laptop GPU (8 GB, 50 W) + Intel Core Ultra 9 185H, <code>rtx4060-laptop_ultra9-185h</code></div>
+    <div><b>Machine B</b>RTX 3000 Ada Laptop GPU (8 GB, 35&ndash;50 W) + Intel Core Ultra 9 185H, <code>rtx3000-ada-laptop_ultra9-185h</code></div>
   </div>
 </section>
 
@@ -112,6 +113,7 @@ tr.hl td { background: #fff7e0; }
 <p>Training a convolutional network on a laptop is limited by much more than the GPU's arithmetic. We fine-tune an ImageNet-pretrained ResNet-50 on Food-101 on an 8 GB, 50 W RTX 4060 Laptop GPU and apply eleven configurations in a fixed ladder. Each configuration inherits the previous one and changes one optimisation, so the difference between two config files <em>is</em> the optimisation. Every configuration is timed five times in fresh processes, after the GPU's clock and temperature have plateaued, over a 60 s window measured with CUDA events. The throughput is the median of those runs, and a change counts only if it exceeds twice the run-to-run variation. Every step is then explained with an Nsight Systems timeline and kernel summary and, where the arithmetic changed, with Nsight Compute.</p>
 <p>The naive baseline reaches 63.8 img/s because the GPU waits for JPEG decoding during 46&nbsp;% of every step. DataLoader workers (1.55&times;) and a pinned-memory side-stream prefetcher (1.18&times;) remove the waiting and bring training to the 117&nbsp;img/s that the FP32 GPU sustains with no input pipeline at all. Shipping uint8 tensors and reading pre-resized WebDataset shards cut PCIe bytes by 4&times; and CPU work per image by 37&nbsp;%, building a 13&times; input headroom without changing the speed. Removing the per-step host synchronisation and enabling cuDNN autotuning (1.10&times;), TF32 Tensor Cores (1.21&times;) and BF16 autocast (1.75&times;) make the GPU's own work faster. The channels-last layout then removes 219 layout transposes per step (1.19&times;), <code>torch.compile</code> fuses the BatchNorm and element-wise passes into 143 Triton kernels (1.07&times;), and a fused SGD kernel replaces five optimizer launches with one (1.02&times;).</p>
 <p>The final configuration trains at 358 img/s (5.61&times;), finishes five epochs in 18 instead of 88 minutes and uses 4.0&times; less GPU energy per image. GPU kernel time per step falls from 540 to 180&nbsp;ms. After the last stage the GPU is power-capped 100&nbsp;% of the time and its step is two blocks: Tensor Core convolutions running at 77&ndash;91&nbsp;% of the BF16 peak, and BatchNorm passes bounded by BatchNorm's two-pass structure. Every stage's gain matches its Amdahl prediction from the profile within 3&nbsp;% except <code>torch.compile</code>, and the report explains why that one fell short. Accuracy stays within 1.6&nbsp;pp of the baseline. That gap appears with the pre-resized data, not with any compute optimisation, and a second seed is the open item.</p>
+<p><b>Version 2</b> adds [[sec-machines]]. The whole ladder was repeated on a second laptop with an RTX 3000 Ada Laptop GPU (1.5&times; the SMs and Tensor Cores, the same 128-bit memory and the same CPU model). It reaches 434.6 img/s (5.45&times; over its own baseline, 1.21&times; machine A). The FP32 stages tie exactly at ~118 img/s, because both GPUs are bound by the same ~50 W power limit and by memory clocks, not by SM count. The larger GPU only pulls ahead (21&ndash;26&nbsp;%) once the work runs on Tensor Cores. Its faster naive baseline (+25&nbsp;%) comes from the CPU side: the same CPU model decodes faster in that chassis. [[sec-challenges]] collects the measurement challenges met along the way and how each was resolved.</p>
 
 <h3 class="nonum notoc" style="margin-top:12px">Keywords</h3>
 <p class="kw"><span>GPU performance engineering</span><span>deep-learning training</span><span>ResNet-50</span><span>data loading</span><span>pinned memory &amp; CUDA streams</span><span>mixed precision (TF32, BF16)</span><span>Tensor Cores</span><span>channels-last (NHWC)</span><span>kernel fusion</span><span>torch.compile / Triton</span><span>roofline model</span><span>Amdahl's law</span><span>Nsight Systems</span><span>Nsight Compute</span><span>energy efficiency</span></p>

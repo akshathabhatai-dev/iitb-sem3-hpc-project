@@ -36,7 +36,8 @@ uv run python -m hpc.train --config configs/resnet50/stage4c_fused_opt.toml --mo
 <p>Screenshots are taken in the Nsight Systems and Nsight Compute GUIs following <code>docs/GUIDE_resnet50.md</code> &sect;4&ndash;6 and saved into the capture folder next to <code>notes.md</code>.</p>
 <h3 id="app-repro-report">Rebuilding this report</h3>
 <pre>uv run python docs/report/make_figures.py     # the new figures in docs/report/figures/
-uv run python docs/report/build_report.py     # numbering, lists, page numbers, PDF via headless Edge</pre>
+uv run python docs/report/build_report.py     # numbering, lists, page numbers, PDF via headless Edge
+uv run python -m analysis.tables --machine rtx3000-ada-laptop_ultra9-185h   # machine B numbers in the two-machine section</pre>
 <p>Rules that keep the data valid: never pass <code>--force</code> (it skips the pre-flight gate); run one experiment at a time; never edit a measured stage in place (every change is a new config file); speeds only from the suite, never from a profiled run.</p>
 
 <h2 id="app-metrics" class="appendix">Complete per-stage metrics</h2>
@@ -153,6 +154,7 @@ uv run python docs/report/build_report.py     # numbering, lists, page numbers, 
 <tr><td><code>multi_tensor_apply</code> / fused SGD</td><td>Foreach optimizer kernels that update many tensors per launch (several launches per step) vs one fused kernel for the whole update.</td></tr>
 <tr><td>Power-capped share</td><td>Share of NVML samples in which the GPU's power limit was the active throttle reason.</td></tr>
 <tr><td>Warm / cold cache</td><td>Whether the dataset files are in the OS file cache (standby list) or must be read from the SSD.</td></tr>
+<tr><td>RAMMap / standby list</td><td>Sysinternals tool that shows how Windows uses physical memory. The standby list is memory holding recently read file pages (the file cache). <code>RAMMap -Et</code> empties it to make a cold-cache run.</td></tr>
 </table>
 </body>
 </html>
