@@ -1,6 +1,6 @@
 ---
 name: results-query
-description: Use for ANY question about measured results in this repo - throughput / samples/s / tokens/s, speedup, step time, data-wait, per-phase times, GPU clock, power, temperature, repeat spread or CV, "how fast was stage X", "compare A vs B", "did suite Y finish", "which runs are invalid". Covers results/raw/<machine>/*.csv (suite CSVs stages, final_matrix, step1_*, *_cold, calibrate, adhoc; also machine_*, max_batch, padding, converge), results/summary/<machine>/, profile notes.md. Use tools/query_results.py; never Read the CSVs.
+description: Use for ANY question about measured results in this repo - throughput / samples/s, speedup, step time, data-wait, per-phase times, GPU clock, power, temperature, repeat spread or CV, "how fast was stage X", "compare A vs B", "did suite Y finish", "which runs are invalid". Covers results/raw/<machine>/*.csv (suite CSVs stages, final_matrix, step1_*, *_cold, calibrate, adhoc; also machine_*, max_batch, padding, converge), results/summary/<machine>/, profile notes.md. Use tools/query_results.py; never Read the CSVs.
 ---
 
 # Querying results

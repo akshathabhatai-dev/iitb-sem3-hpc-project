@@ -8,7 +8,8 @@ class Replay:
 
     On a power-capped GPU, random synthetic tensors are not a neutral compute ceiling:
     their values switch more bits, draw more power per FLOP, and so run at lower clocks
-    than real data (measured on BERT: 1469 vs 1597 MHz at the same 50 W cap). Replaying
+    than real data (measured on the since-removed BERT model: 1469 vs 1597 MHz at the same
+    50 W cap; rows in results/raw/<machine>/step1_*.csv). Replaying
     a real batch removes the loader without changing the data statistics.
     """
 

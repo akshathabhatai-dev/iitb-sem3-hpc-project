@@ -29,8 +29,8 @@ class StepTimer:
         self._pending: list[tuple[dict, list]] = []
         self._tick = torch.zeros(1, device="cuda")
 
-    def begin_step(self, data_wait_s: float, extra: dict | None = None) -> None:
-        self._row = {"data_wait_ms": data_wait_s * 1e3, "host_t": time.perf_counter(), **(extra or {})}
+    def begin_step(self, data_wait_s: float) -> None:
+        self._row = {"data_wait_ms": data_wait_s * 1e3, "host_t": time.perf_counter()}
         self._events: list[tuple[str, torch.cuda.Event, torch.cuda.Event]] = []
         # A one-element kernel before the step's first event. When the stream's last operation was the previous
         # step's loss.item() copy (device-to-host), a timing event recorded now queues behind the next batch's
