@@ -38,10 +38,35 @@ uv run python -m hpc.env --check             # smoke tests -> results/machine/<m
 Without uv: `uv export --frozen > requirements.lock` and `pip install -r requirements.lock` into any Python 3.12 env (e.g. conda).
 
 Benchmark prerequisites (the harness refuses to run otherwise):
-AC power; Windows *Power mode = Best performance*; reference recorded once with
-`uv run python -m hpc.env --record-reference`; NVIDIA Control Panel *CUDA - Sysmem Fallback Policy = Prefer No Sysmem Fallback*.
+AC power; Windows *Power mode = Best performance*; the pre-flight reference recorded once per laptop, while the CPU
+is busy (next section); NVIDIA Control Panel *CUDA - Sysmem Fallback Policy = Prefer No Sysmem Fallback*.
 Profiling additionally needs Nsight Systems/Compute and GPU performance counters enabled for all users
 (see the guides' §1).
+
+### Recording the pre-flight reference (once per laptop)
+
+Pre-flight rejects a run if the GPU's power limit is more than 2 W below the lowest limit seen while the reference
+was recorded. On a plugged-in laptop, Dynamic Boost lowers the GPU limit whenever the CPU is busy (down to 35 W on the
+RTX 3000 Ada laptop), and the CPU is busy at the start of every `hpc.train` run. A reference recorded at idle usually
+sees only 45-50 W, which puts the gate above a normal plugged-in limit. Every suite run then fails with
+`GPU power limit ... below the AC range`, even though `uv run python -m hpc.env --preflight` on its own passes.
+So record the reference under load:
+
+1. Plug in; Power mode = Best performance.
+2. In one window, start a throwaway run that keeps the CPU busy. It uses 8 loader workers decoding JPEGs, takes
+   about 2 min, and is not data (`--force`):
+   ```powershell
+   uv run python -m hpc.train --config configs/resnet50/stage1a_workers.toml --mode bench --suite smoke --force
+   ```
+3. About 20 s later, once it is training, run this in a second window:
+   ```powershell
+   uv run python -m hpc.env --record-reference
+   ```
+4. **Done when** the low end of `idle_power_limit_range_w` in the output has dropped well below the 45-50 W seen at
+   idle (it reached 35 W on the RTX 3000 Ada laptop). If it has not, record again while the first run is still going.
+
+Re-record the same way after any hardware or power-setting change, or when suite runs fail with that error.
+Never re-record at idle.
 
 ## Running
 
@@ -63,6 +88,30 @@ its parameters and a one-line usage, e.g. `make bench-one STAGE=stage3c_bf16`, `
 | Cold-cache run (elevated window, RAMMap) | `tools\capture.bat -Stage baseline -Tool cold -RamMap "<path to RAMMap.exe>"` ([GUIDE_resnet50.md](docs/GUIDE_resnet50.md) §7b) |
 | Pipeline correctness checks (run before timing the stages, RUNBOOK §3) | `uv run python -m tools.check_pipelines` |
 | Smoke-test every config | `uv run python -m tools.smoke_configs` |
+
+### Timing a stage, step by step
+
+1. Check the dataset is on disk (this also loads it into the file cache):
+   ```powershell
+   uv run python -m tools.warm_cache
+   ```
+   It should read 101,102 files (101,000 JPEGs plus 102 shards, about 7.2 GiB). `0 files` means `data/` is empty: do step 2.
+   Otherwise skip to step 3.
+2. Only if step 1 read `0 files`, rebuild the data:
+   ```powershell
+   uv run python -I tools/prepare_data.py       # Food-101 (~5 GB download), ResNet-50 weights
+   uv run python -m tools.build_shards          # pre-resized shards for stage 2b onwards (~12 min)
+   ```
+3. On AC power, Power mode = Best performance, nothing else running:
+   ```powershell
+   uv run python -m hpc.env --preflight                                  # done when "preflight_failures": ""
+   uv run python -m hpc.bench --suite stages --only resnet50/stage1b_prefetch
+   uv run python -m analysis.tables --stage resnet50/stage1b_prefetch    # speedup vs the stage it inherits
+   ```
+   Swap in any stage name from the table at the top. Runs already in `results/raw/<machine>/stages.csv` are
+   skipped, so `N runs to go (M already done)` shows what is left. If every run fails with `GPU power limit ... below
+   the AC range`, re-record the reference under load
+   ([Recording the pre-flight reference](#recording-the-pre-flight-reference-once-per-laptop)).
 
 ## Measurement protocol
 
